@@ -1,0 +1,2 @@
+# Text files are stored with LF line endings; binaries are detected automatically.
+* text=auto eol=lf

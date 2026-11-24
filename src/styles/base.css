@@ -1,0 +1,174 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font);
+  font-size: var(--fs-body);
+  font-feature-settings: 'tnum', 'cv11';
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  user-select: none;
+  cursor: default;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 3px;
+}
+
+/* Background: slow-moving color halos that the glass blurs and tints. */
+.aurora {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.aurora i {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(90px);
+  opacity: 0.38;
+  animation: drift 26s ease-in-out infinite alternate;
+}
+.aurora i:nth-child(1) {
+  width: 46vw;
+  height: 46vw;
+  left: -8vw;
+  top: -10vw;
+  background: var(--cat-work);
+}
+.aurora i:nth-child(2) {
+  width: 40vw;
+  height: 40vw;
+  right: -10vw;
+  top: 20vh;
+  background: var(--cat-social);
+  opacity: 0.28;
+  animation-delay: -8s;
+}
+.aurora i:nth-child(3) {
+  width: 36vw;
+  height: 36vw;
+  left: 30vw;
+  bottom: -18vw;
+  background: var(--cat-video);
+  opacity: 0.3;
+  animation-delay: -15s;
+}
+@keyframes drift {
+  to {
+    transform: translate(6vw, 4vh) scale(1.15);
+  }
+}
+
+/* Glass surface: frosted fill, thin light rim, soft drop shadow. */
+.glass {
+  position: relative;
+  isolation: isolate;
+  background: linear-gradient(180deg, var(--glass-top), var(--glass-bottom));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  border-radius: var(--r-card);
+  box-shadow: var(--shadow-card);
+}
+.glass::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(
+    140deg,
+    var(--glass-rim-strong),
+    var(--glass-rim-faint) 35%,
+    transparent 60%,
+    var(--glass-rim-soft)
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+/* Light that follows the pointer (positions set by the `spotlight` action). */
+.glass.spot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(
+    420px circle at var(--mx, 50%) var(--my, -40%),
+    var(--glass-spot),
+    transparent 45%
+  );
+  pointer-events: none;
+  z-index: -1;
+}
+
+/* Cards shared by every screen */
+.card {
+  height: 100%;
+  min-width: 0;
+  padding: 22px;
+}
+.card-title {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 16px;
+  font-size: var(--fs-label);
+  font-weight: 500;
+  color: var(--fg-2);
+}
+.card-title .hint {
+  color: var(--fg-3);
+  font-weight: 400;
+}
+
+/* Thin scrollbars that sit on glass */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--fill-2);
+  border: 3px solid transparent;
+  border-radius: var(--r-pill);
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--fill-3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation: none !important;
+  }
+}

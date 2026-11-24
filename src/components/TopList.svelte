@@ -1,0 +1,107 @@
+<script lang="ts">
+  import { flip } from 'svelte/animate';
+  import { backOut } from 'svelte/easing';
+  import AppIcon from './AppIcon.svelte';
+  import { spotlight } from '../lib/actions';
+  import { CATEGORIES, type CategoryId } from '../lib/categories';
+  import { formatMinutes } from '../lib/format';
+  import type { IconName } from '../lib/icons';
+  import type { TopApp } from '../lib/types';
+
+  let { items }: { items: TopApp[] } = $props();
+
+  /** Shown when Windows gives no icon for the app. */
+  const GLYPHS: Record<CategoryId, IconName> = {
+    work: 'doc',
+    social: 'chat',
+    video: 'play',
+    other: 'window',
+  };
+
+  const max = $derived(Math.max(1, ...items.map((item) => item.minutes)));
+</script>
+
+<section class="card glass spot" use:spotlight>
+  <h2 class="card-title">Les plus utilisés</h2>
+  {#if items.length === 0}
+    <p class="empty">
+      Le suivi vient de commencer. Utilise ton PC normalement : tes logiciels apparaîtront ici dans
+      quelques instants.
+    </p>
+  {:else}
+    <ul>
+      {#each items as item (item.id)}
+        <!-- Rows slide to their new rank when the order changes. -->
+        <li class="row" animate:flip={{ duration: 600, easing: backOut }}>
+          <AppIcon icon={GLYPHS[item.category]} category={item.category} src={item.icon} />
+          <div class="middle">
+            <div class="name" title={item.name}>{item.name}</div>
+            <div class="track">
+              <i
+                style:width={`${(item.minutes / max) * 100}%`}
+                style:background={CATEGORIES[item.category].color}
+              ></i>
+            </div>
+          </div>
+          <div class="time">{formatMinutes(item.minutes)}</div>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+</section>
+
+<style>
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .row {
+    display: grid;
+    grid-template-columns: 40px minmax(0, 1fr) 72px;
+    align-items: center;
+    gap: 14px;
+    margin: 0 -8px;
+    padding: 10px 8px;
+    border-radius: 16px;
+    transition: background var(--dur-fast);
+  }
+  .row:hover {
+    background: var(--fill-1);
+  }
+  .name {
+    overflow: hidden;
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .track {
+    height: 4px;
+    margin-top: 7px;
+    overflow: hidden;
+    border-radius: 2px;
+    background: var(--track);
+  }
+  .track i {
+    display: block;
+    height: 100%;
+    border-radius: 2px;
+    transition: width 1s var(--ease);
+    animation: fill 1s var(--ease) backwards;
+  }
+  @keyframes fill {
+    from {
+      width: 0;
+    }
+  }
+  .time {
+    text-align: right;
+    font-weight: 500;
+  }
+  .empty {
+    max-width: 44ch;
+    margin: 8px 0 4px;
+    line-height: 1.5;
+    color: var(--fg-2);
+  }
+</style>
