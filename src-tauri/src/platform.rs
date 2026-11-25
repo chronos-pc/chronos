@@ -374,6 +374,38 @@ mod imp {
         }
     }
 
+    /// A bitmap from the shell (32-bit, premultiplied alpha) as a PNG.
+    pub fn bitmap_png(bitmap: HBITMAP) -> Option<Vec<u8>> {
+        let mut info = BITMAP::default();
+        let read = unsafe {
+            GetObjectW(
+                bitmap.into(),
+                size_of::<BITMAP>() as i32,
+                Some(&mut info as *mut BITMAP as *mut c_void),
+            )
+        };
+        if read == 0 || info.bmWidth <= 0 || info.bmHeight == 0 {
+            return None;
+        }
+        let (width, height) = (info.bmWidth, info.bmHeight.abs());
+        let mut pixels = bitmap_bgra(bitmap, width, height)?;
+        let has_alpha = pixels.chunks_exact(4).any(|pixel| pixel[3] != 0);
+        for pixel in pixels.chunks_exact_mut(4) {
+            pixel.swap(0, 2); // BGRA → RGBA
+            if !has_alpha {
+                pixel[3] = 255;
+                continue;
+            }
+            let alpha = u32::from(pixel[3]);
+            if alpha > 0 && alpha < 255 {
+                for channel in &mut pixel[..3] {
+                    *channel = ((u32::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
+                }
+            }
+        }
+        encode_png(width as u32, height as u32, &pixels)
+    }
+
     fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
         let mut out = Vec::new();
         let mut encoder = png::Encoder::new(&mut out, width, height);

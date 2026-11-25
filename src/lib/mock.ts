@@ -17,15 +17,42 @@ import type {
 
 /* ---------- Blocking (preview: a simplified copy of src-tauri/src/blocking.rs) ---------- */
 
+const seen = (id: number, name: string, kind: 'app' | 'site', category: CategoryId, minutes: number): BlockCandidate => ({
+  id,
+  key: null,
+  name,
+  kind,
+  category,
+  icon: null,
+  minutes,
+  hasRule: false,
+});
+/** A program installed but never opened: known by its identity only. */
+const installed = (key: string, name: string, category: CategoryId): BlockCandidate => ({
+  id: null,
+  key,
+  name,
+  kind: 'app',
+  category,
+  icon: null,
+  minutes: 0,
+  hasRule: false,
+});
+
 const CANDIDATES: BlockCandidate[] = [
-  { id: 101, name: 'youtube.com', kind: 'site', category: 'video', icon: null, minutes: 415, hasRule: false },
-  { id: 102, name: 'tiktok.com', kind: 'site', category: 'social', icon: null, minutes: 302, hasRule: false },
-  { id: 103, name: 'Discord', kind: 'app', category: 'social', icon: null, minutes: 150, hasRule: false },
-  { id: 104, name: 'instagram.com', kind: 'site', category: 'social', icon: null, minutes: 96, hasRule: false },
-  { id: 105, name: 'Steam', kind: 'app', category: 'other', icon: null, minutes: 64, hasRule: false },
-  { id: 106, name: 'Firefox', kind: 'app', category: 'other', icon: null, minutes: 58, hasRule: false },
-  { id: 107, name: 'Visual Studio Code', kind: 'app', category: 'work', icon: null, minutes: 380, hasRule: false },
+  seen(101, 'youtube.com', 'site', 'video', 415),
+  seen(102, 'tiktok.com', 'site', 'social', 302),
+  seen(103, 'Discord', 'app', 'social', 150),
+  seen(104, 'instagram.com', 'site', 'social', 96),
+  seen(105, 'Steam', 'app', 'other', 64),
+  seen(106, 'Firefox', 'app', 'other', 58),
+  seen(107, 'Visual Studio Code', 'app', 'work', 380),
+  installed('c:\\program files\\blender foundation\\blender 5.3\\blender.exe', 'Blender 5.3', 'other'),
+  installed('c:\\program files\\windowsapps\\spotifyab.spotifymusic_*', 'Spotify', 'other'),
+  installed('c:\\program files (x86)\\epic games\\launcher\\portal\\binaries\\win32\\epicgameslauncher.exe', 'Epic Games Launcher', 'other'),
+  installed('c:\\program files\\libreoffice\\program\\swriter.exe', 'LibreOffice Writer', 'work'),
 ];
+let nextAppId = 300;
 
 type StoredRule = Pick<BlockRule, 'id' | 'appId' | 'mode' | 'startMin' | 'endMin' | 'days' | 'quotaMin' | 'enabled'> & {
   snoozeUntil: number;
@@ -83,8 +110,11 @@ export const preview = {
   overview(): BlockingOverview {
     return { rules: rules.map(view), focusUntil: focusUntil > nowSec() ? focusUntil : null };
   },
+  /** Most used first, then by name, like the app. */
   candidates(): BlockCandidate[] {
-    return CANDIDATES.map((c) => ({ ...c, hasRule: rules.some((r) => r.appId === c.id) }));
+    return CANDIDATES.map((c) => ({ ...c, hasRule: rules.some((r) => r.appId === c.id) })).sort(
+      (a, b) => b.minutes - a.minutes || a.name.localeCompare(b.name),
+    );
   },
   save(input: RuleInput): number {
     let appId = input.appId;
@@ -92,10 +122,17 @@ export const preview = {
       const domain = input.domain.trim().toLowerCase().replace(/^www\./, '');
       let site = CANDIDATES.find((c) => c.name === domain);
       if (!site) {
-        site = { id: 200 + CANDIDATES.length, name: domain, kind: 'site', category: 'other', icon: null, minutes: 0, hasRule: false };
+        site = seen(nextAppId++, domain, 'site', 'other', 0);
         CANDIDATES.push(site);
       }
-      appId = site.id;
+      appId = site.id!;
+    } else if (input.appKey) {
+      // A program never opened gets its id once blocked, like in the app.
+      const program = CANDIDATES.find((c) => c.key === input.appKey);
+      if (!program) throw "Ce logiciel n'est plus installé";
+      program.id ??= nextAppId++;
+      program.key = null;
+      appId = program.id;
     }
     const existing = rules.find((r) => r.appId === appId);
     const fields = { mode: input.mode, startMin: input.startMin, endMin: input.endMin, days: input.days, quotaMin: input.quotaMin };

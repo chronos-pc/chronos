@@ -3,6 +3,8 @@ mod bridge;
 mod categories;
 mod db;
 mod enforcer;
+mod identity;
+mod installed;
 mod platform;
 mod stats;
 mod tracker;
@@ -23,6 +25,8 @@ const DB_FILE: &str = "usage.db";
 struct AppState {
     db: Mutex<rusqlite::Connection>,
     status: Arc<Mutex<tracker::LiveStatus>>,
+    /// Programs listed in the Start menu, built in the background.
+    installed: installed::SharedCache,
 }
 
 fn database<'a>(
@@ -62,16 +66,25 @@ fn get_blocking(state: State<'_, AppState>) -> Result<blocking::Overview, String
     blocking::overview(&conn).map_err(|error| error.to_string())
 }
 
+/// Async: the first call may wait a few seconds for the list of installed programs, and
+/// must not freeze the window meanwhile.
 #[tauri::command]
-fn get_block_candidates(state: State<'_, AppState>) -> Result<Vec<blocking::Candidate>, String> {
+async fn get_block_candidates(state: State<'_, AppState>) -> Result<Vec<blocking::Candidate>, String> {
+    let cache = state.installed.clone();
+    let installed = tauri::async_runtime::spawn_blocking(move || {
+        installed::list(&cache, std::time::Duration::from_secs(8))
+    })
+    .await
+    .map_err(|error| error.to_string())?;
     let conn = database(&state)?;
-    blocking::candidates(&conn).map_err(|error| error.to_string())
+    blocking::candidates(&conn, &installed).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
 fn save_block_rule(rule: blocking::RuleInput, state: State<'_, AppState>) -> Result<i64, String> {
+    let installed = installed::list(&state.installed, std::time::Duration::ZERO);
     let conn = database(&state)?;
-    blocking::save(&conn, rule)
+    blocking::save(&conn, rule, &installed)
 }
 
 #[tauri::command]
@@ -197,6 +210,17 @@ pub fn run() {
     }
 
     if cfg!(debug_assertions) {
+        // Development helper: the programs the "Ajouter" sheet will offer.
+        if args.iter().any(|arg| arg == "--list-installed") {
+            let start = std::time::Instant::now();
+            let apps = installed::scan();
+            for app in &apps {
+                let icon = app.icon.as_ref().map_or(0, Vec::len);
+                println!("{:<40} icône {:>5} o  {}", app.name, icon, app.key);
+            }
+            println!("{} logiciels en {:?}", apps.len(), start.elapsed());
+            return;
+        }
         // Development helper: time how long reading an executable's name and icon takes.
         if let Some(i) = args.iter().position(|arg| arg == "--probe-app") {
             for path in &args[i + 1..] {
@@ -258,9 +282,12 @@ pub fn run() {
             let status = Arc::new(Mutex::new(tracker::LiveStatus::starting()));
             tracker::spawn(db::open(&db_path)?, status.clone())?;
             enforcer::spawn(db::open(&db_path)?, app.handle().clone())?;
+            let installed = installed::SharedCache::default();
+            installed::refresh(&installed); // ready by the time the user opens "Ajouter"
             app.manage(AppState {
                 db: Mutex::new(conn),
                 status,
+                installed,
             });
 
             // Tray icon: the app keeps tracking while its window is closed.

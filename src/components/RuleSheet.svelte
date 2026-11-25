@@ -32,12 +32,19 @@
   /** Every quarter of an hour, as minutes after midnight. */
   const TIMES = Array.from({ length: 96 }, (_, i) => i * 15);
   const DAY_LETTERS = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
+  /** Rows shown at once; typing a name finds the others. */
+  const LIMIT = 150;
+
+  /** Seen apps and websites have an id; programs never opened, their identity. */
+  const tokenOf = (candidate: BlockCandidate) => (candidate.id !== null ? `id:${candidate.id}` : `key:${candidate.key}`);
 
   // Form, reset each time the sheet opens.
   let tab = $state<'site' | 'app'>('site');
   let query = $state('');
   let candidates = $state<BlockCandidate[]>([]);
-  let pickedId = $state<number | null>(null);
+  let loading = $state(false);
+  /** `tokenOf` the chosen candidate. */
+  let picked = $state<string | null>(null);
   /** A website typed by the user and never visited. */
   let pickedDomain = $state<string | null>(null);
   let mode = $state<BlockMode>('always');
@@ -56,7 +63,7 @@
     pickedDomain = null;
     if (rule) {
       tab = rule.kind;
-      pickedId = rule.appId;
+      picked = null;
       mode = rule.mode;
       startMin = rule.startMin;
       endMin = rule.endMin;
@@ -64,15 +71,18 @@
       quotaMin = rule.quotaMin || 30;
     } else {
       tab = 'site';
-      pickedId = null;
+      picked = null;
       mode = 'always';
       startMin = 9 * 60;
       endMin = 18 * 60;
       days = 127;
       quotaMin = 30;
+      // The first time, listing the installed programs takes a few seconds.
+      loading = true;
       fetchCandidates()
         .then((list) => (candidates = list))
-        .catch(() => (candidates = []));
+        .catch(() => (candidates = []))
+        .finally(() => (loading = false));
     }
   });
 
@@ -86,11 +96,10 @@
       .split('/')[0];
     return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(value) ? value : null;
   });
-  const shown = $derived(
-    candidates
-      .filter((c) => c.kind === tab && c.name.toLowerCase().includes(query.trim().toLowerCase()))
-      .slice(0, 40),
+  const matching = $derived(
+    candidates.filter((c) => c.kind === tab && c.name.toLowerCase().includes(query.trim().toLowerCase())),
   );
+  const shown = $derived(matching.slice(0, LIMIT));
   const typedIsNew = $derived(
     tab === 'site' && typedDomain !== null && !candidates.some((c) => c.kind === 'site' && c.name === typedDomain),
   );
@@ -98,20 +107,20 @@
   function chooseTab(next: 'site' | 'app') {
     if (next === tab) return;
     tab = next;
-    pickedId = null;
+    picked = null;
     pickedDomain = null;
     play('segment');
   }
 
   function pick(candidate: BlockCandidate) {
-    pickedId = candidate.id;
+    picked = tokenOf(candidate);
     pickedDomain = null;
     play('tap');
   }
 
   function pickTyped() {
     pickedDomain = typedDomain;
-    pickedId = null;
+    picked = null;
     play('tap');
   }
 
@@ -127,7 +136,8 @@
   }
 
   async function save() {
-    if (!rule && pickedId === null && !pickedDomain) {
+    const target = candidates.find((c) => tokenOf(c) === picked);
+    if (!rule && !target && !pickedDomain) {
       error = 'Choisis un site ou un logiciel';
       return;
     }
@@ -144,8 +154,10 @@
       days: mode === 'always' ? 127 : days,
       quotaMin: mode === 'quota' ? quotaMin : 0,
     };
-    if (pickedDomain) input.domain = pickedDomain;
-    else input.appId = pickedId ?? rule?.appId;
+    if (rule) input.appId = rule.appId;
+    else if (pickedDomain) input.domain = pickedDomain;
+    else if (target?.id != null) input.appId = target.id;
+    else if (target?.key) input.appKey = target.key;
     try {
       await onsave(input);
     } catch (reason) {
@@ -203,9 +215,9 @@
               </button>
             </li>
           {/if}
-          {#each shown as candidate (candidate.id)}
+          {#each shown as candidate (tokenOf(candidate))}
             <li>
-              <button class="candidate" class:on={pickedId === candidate.id} onclick={() => pick(candidate)}>
+              <button class="candidate" class:on={picked === tokenOf(candidate)} onclick={() => pick(candidate)}>
                 <AppIcon category={candidate.category} src={candidate.icon} kind={candidate.kind} name={candidate.name} />
                 <span class="name">{candidate.name}</span>
                 <span class="meta">
@@ -214,14 +226,19 @@
               </button>
             </li>
           {:else}
-            {#if !typedIsNew}
+            {#if loading}
+              <li class="none">{tab === 'app' ? 'Recherche des logiciels installés…' : 'Chargement…'}</li>
+            {:else if !typedIsNew}
               <li class="none">
                 {tab === 'site'
                   ? 'Aucun site trouvé. Tape son adresse, par exemple instagram.com.'
-                  : 'Aucun logiciel trouvé. Utilise-le une fois : il apparaîtra ici.'}
+                  : "Aucun logiciel trouvé. S'il n'est pas dans le menu Démarrer, ouvre-le une fois : il apparaîtra ici."}
               </li>
             {/if}
           {/each}
+          {#if matching.length > shown.length}
+            <li class="none">Et {matching.length - shown.length} autres : tape un nom pour les trouver.</li>
+          {/if}
         </ul>
         <p class="lead">Quand ?</p>
       {/if}

@@ -89,7 +89,10 @@ export interface BlockingOverview {
 
 /** Something that can be blocked, in the "Ajouter" sheet. */
 export interface BlockCandidate {
-  id: number;
+  /** An app or website already seen… */
+  id: number | null;
+  /** …or a program installed on the PC but never opened (its identity). */
+  key: string | null;
   name: string;
   kind: 'app' | 'site';
   category: CategoryId;
@@ -99,9 +102,10 @@ export interface BlockCandidate {
   hasRule: boolean;
 }
 
-/** What the rule sheet saves: a known app or website, or a typed domain. */
+/** What the rule sheet saves: a known app or website, an installed program, or a typed domain. */
 export interface RuleInput {
   appId?: number;
+  appKey?: string;
   domain?: string;
   mode: BlockMode;
   startMin: number;

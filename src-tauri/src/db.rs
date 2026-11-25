@@ -1,6 +1,7 @@
 //! Local SQLite storage: one row per app or website, one row per continuous stretch
 //! of use. Nothing else is stored: no window titles, no page addresses, no keystrokes.
 
+use crate::identity;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::collections::HashMap;
 use std::path::Path;
@@ -56,7 +57,7 @@ pub struct BrowserTab {
     pub updated: i64,
 }
 
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 
 const SCHEMA_V1: &str = "
     CREATE TABLE IF NOT EXISTS apps (
@@ -126,10 +127,46 @@ fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     if version < 3 {
         tx.execute_batch(SCHEMA_V3)?;
     }
+    if version < 4 {
+        rekey_apps(&tx)?;
+    }
     if version < SCHEMA_VERSION {
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
     tx.commit()
+}
+
+/// Version 0.4 identifies programs with `identity::app_key` (version folders replaced by
+/// "*"): convert the paths stored before, and merge a program seen before and after an
+/// update into one, with one history and one block rule.
+fn rekey_apps(conn: &Connection) -> rusqlite::Result<()> {
+    let rows: Vec<(i64, String)> = {
+        let mut statement = conn.prepare("SELECT id, path FROM apps WHERE kind = 'app' ORDER BY id")?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    let mut keepers: HashMap<String, i64> = HashMap::new();
+    for (id, path) in rows {
+        let key = identity::app_key(&path);
+        match keepers.get(&key) {
+            None => {
+                if key != path {
+                    conn.execute("UPDATE apps SET path = ?2 WHERE id = ?1", params![id, key])?;
+                }
+                keepers.insert(key, id);
+            }
+            Some(&keeper) => {
+                conn.execute("UPDATE sessions SET app_id = ?2 WHERE app_id = ?1", params![id, keeper])?;
+                conn.execute(
+                    "UPDATE OR IGNORE block_rules SET app_id = ?2 WHERE app_id = ?1",
+                    params![id, keeper],
+                )?;
+                conn.execute("DELETE FROM block_rules WHERE app_id = ?1", [id])?;
+                conn.execute("DELETE FROM apps WHERE id = ?1", [id])?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Version 0.1 could keep garbage after a NUL in names read from executables
@@ -428,6 +465,45 @@ mod tests {
         let apps = apps(&conn).unwrap();
         assert_eq!(apps[&id].kind, SITE);
         assert_eq!(apps[&id].category, "work");
+    }
+
+    #[test]
+    fn a_program_seen_before_and_after_an_update_becomes_one() {
+        let conn = memory_db();
+        let app = |version: &str| NewApp {
+            path: format!("c:\\users\\me\\appdata\\local\\discord\\app-{version}\\discord.exe"),
+            kind: APP,
+            exe: "discord.exe".into(),
+            name: "Discord".into(),
+            category: "social",
+            icon: None,
+        };
+        let old = insert_app(&conn, &app("1.0.1")).unwrap();
+        let new = insert_app(&conn, &app("1.0.2")).unwrap();
+        start_session(&conn, old, 0, 100).unwrap();
+        start_session(&conn, new, 200, 250).unwrap();
+        let rule = Rule {
+            id: 0,
+            app_id: new,
+            mode: "always".into(),
+            start_min: 0,
+            end_min: 0,
+            days: 127,
+            quota_min: 0,
+            enabled: true,
+            snooze_until: 0,
+        };
+        save_rule(&conn, &rule).unwrap();
+
+        rekey_apps(&conn).unwrap();
+
+        let apps = apps(&conn).unwrap();
+        assert_eq!(apps.len(), 1);
+        assert_eq!(apps[&old].path, "c:\\users\\me\\appdata\\local\\discord\\*\\discord.exe");
+        let sessions = sessions_between(&conn, 0, 1000).unwrap();
+        assert!(sessions.iter().all(|s| s.app_id == old));
+        assert_eq!(sessions.len(), 2);
+        assert_eq!(rules(&conn).unwrap()[0].app_id, old);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Background loop: every second, note which app (or which website, when the browser
 //! extension tells us) is in front, and extend its session.
 
-use crate::{categories, db, platform};
+use crate::{categories, db, identity, platform};
 use rusqlite::Connection;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -119,8 +119,9 @@ fn observe(conn: &Connection, own_pid: u32, now: i64) -> Seen {
     let Some(front) = platform::foreground_app() else {
         return Seen::Nothing;
     };
+    // Stable across updates: "…\discord\app-1.0.9213\discord.exe" → "…\discord\*\discord.exe"
     let key = match &front.path {
-        Some(path) => path.to_lowercase(),
+        Some(path) => identity::app_key(path),
         None => PROTECTED_KEY.to_string(),
     };
     if key.ends_with("\\lockapp.exe") {

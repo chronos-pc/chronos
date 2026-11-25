@@ -9,7 +9,8 @@
 //! Blocking stays easy to lift ("facile"): "Débloquer 5 min" snoozes one rule, even
 //! during Focus, and any rule can be switched off.
 
-use crate::{categories, db, stats};
+use crate::installed::InstalledApp;
+use crate::{categories, db, identity, stats};
 use chrono::{DateTime, Datelike, Days, Local, NaiveDate, TimeZone, Timelike};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -106,7 +107,7 @@ pub fn current_pauses(conn: &Connection, time: DateTime<Local>) -> rusqlite::Res
     let now = Now {
         time,
         focus_until: db::focus_until(conn)?,
-        used_today: used_today(conn, time)?,
+        used_today: used_by_targets(conn, &rules, time)?,
     };
     Ok(rules
         .iter()
@@ -117,6 +118,35 @@ pub fn current_pauses(conn: &Connection, time: DateTime<Local>) -> rusqlite::Res
                 reason,
                 until,
             })
+        })
+        .collect())
+}
+
+/// Seconds spent today on each rule's target. For a program, its launcher and helpers
+/// count too (see `identity::same_app`): a quota on "Blender" includes blender.exe.
+fn used_by_targets(
+    conn: &Connection,
+    rules: &[db::Rule],
+    time: DateTime<Local>,
+) -> rusqlite::Result<HashMap<i64, i64>> {
+    let used = used_today(conn, time)?;
+    let apps = db::apps(conn)?;
+    Ok(rules
+        .iter()
+        .map(|rule| {
+            let secs = match apps.get(&rule.app_id) {
+                Some(target) if target.kind == db::APP => used
+                    .iter()
+                    .filter(|(id, _)| {
+                        apps.get(id).is_some_and(|app| {
+                            app.kind == db::APP && identity::same_app(&target.path, &app.path)
+                        })
+                    })
+                    .map(|(_, secs)| *secs)
+                    .sum(),
+                _ => used.get(&rule.app_id).copied().unwrap_or(0),
+            };
+            (rule.app_id, secs)
         })
         .collect())
 }
@@ -179,13 +209,14 @@ pub fn overview(conn: &Connection) -> rusqlite::Result<Overview> {
     let time = Local::now();
     let ts = time.timestamp();
     let focus_until = db::focus_until(conn)?;
+    let rules = db::rules(conn)?;
     let now = Now {
         time,
         focus_until,
-        used_today: used_today(conn, time)?,
+        used_today: used_by_targets(conn, &rules, time)?,
     };
     let apps = db::apps(conn)?;
-    let rules = db::rules(conn)?
+    let rules = rules
         .into_iter()
         .filter_map(|rule| {
             let app = apps.get(&rule.app_id)?;
@@ -224,7 +255,10 @@ pub fn overview(conn: &Connection) -> rusqlite::Result<Overview> {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Candidate {
-    pub id: i64,
+    /// An app or website already seen…
+    pub id: Option<i64>,
+    /// …or a program installed but never opened (its stable identity).
+    pub key: Option<String>,
     pub name: String,
     pub kind: String,
     pub category: String,
@@ -234,8 +268,9 @@ pub struct Candidate {
     pub has_rule: bool,
 }
 
-/// Apps and websites seen so far, most used first (Windows' own programs left out).
-pub fn candidates(conn: &Connection) -> rusqlite::Result<Vec<Candidate>> {
+/// Apps and websites seen so far, then the other programs installed on the PC. Most used
+/// first; Windows' own programs are left out.
+pub fn candidates(conn: &Connection, installed: &[InstalledApp]) -> rusqlite::Result<Vec<Candidate>> {
     let now = Local::now().timestamp();
     let since = now - 30 * 24 * 3600;
     let mut used: HashMap<i64, i64> = HashMap::new();
@@ -244,19 +279,54 @@ pub fn candidates(conn: &Connection) -> rusqlite::Result<Vec<Candidate>> {
             (session.end.min(now) - session.start.max(since)).max(0);
     }
     let ruled: HashSet<i64> = db::rules(conn)?.iter().map(|rule| rule.app_id).collect();
-    let mut list: Vec<Candidate> = db::apps(conn)?
+    let installed_by_key: HashMap<&str, &InstalledApp> =
+        installed.iter().map(|app| (app.key.as_str(), app)).collect();
+    let known = db::apps(conn)?;
+    // Programs already seen: an installed program that is the same app (the same
+    // program, or its launcher next to it) is already offered.
+    let seen_programs: Vec<String> = known
+        .values()
+        .filter(|app| app.kind == db::APP)
+        .map(|app| app.path.clone())
+        .collect();
+
+    let mut list: Vec<Candidate> = known
         .into_iter()
         .filter(|(_, app)| !is_protected(app))
-        .map(|(id, app)| Candidate {
-            id,
-            icon: db::app_icon(conn, id).ok().flatten().map(|png| stats::data_url(&png)),
-            minutes: used.get(&id).copied().unwrap_or(0) as f64 / 60.0,
-            has_rule: ruled.contains(&id),
-            name: app.name,
-            kind: app.kind,
-            category: app.category,
+        .map(|(id, app)| {
+            // Programs seen without an icon (Store apps…) borrow the Start menu's.
+            let icon = db::app_icon(conn, id)
+                .ok()
+                .flatten()
+                .or_else(|| installed_by_key.get(app.path.as_str()).and_then(|i| i.icon.clone()))
+                .map(|png| stats::data_url(&png));
+            Candidate {
+                id: Some(id),
+                key: None,
+                icon,
+                minutes: used.get(&id).copied().unwrap_or(0) as f64 / 60.0,
+                has_rule: ruled.contains(&id),
+                name: app.name,
+                kind: app.kind,
+                category: app.category,
+            }
         })
         .collect();
+    list.extend(
+        installed
+            .iter()
+            .filter(|app| !seen_programs.iter().any(|seen| identity::same_app(seen, &app.key)))
+            .map(|app| Candidate {
+                id: None,
+                key: Some(app.key.clone()),
+                name: app.name.clone(),
+                kind: db::APP.to_string(),
+                category: categories::default_category(exe_name(&app.path)).to_string(),
+                icon: app.icon.as_deref().map(stats::data_url),
+                minutes: 0.0,
+                has_rule: false,
+            }),
+    );
     list.sort_by(|a, b| {
         b.minutes
             .total_cmp(&a.minutes)
@@ -271,6 +341,8 @@ pub fn candidates(conn: &Connection) -> rusqlite::Result<Vec<Candidate>> {
 pub struct RuleInput {
     /// An app or website already seen…
     pub app_id: Option<i64>,
+    /// …or a program installed but never opened…
+    pub app_key: Option<String>,
     /// …or a website typed by the user.
     pub domain: Option<String>,
     pub mode: String,
@@ -284,7 +356,7 @@ pub struct RuleInput {
 }
 
 /// Checks and stores a rule. Errors are sentences for the user.
-pub fn save(conn: &Connection, input: RuleInput) -> Result<i64, String> {
+pub fn save(conn: &Connection, input: RuleInput, installed: &[InstalledApp]) -> Result<i64, String> {
     if ![ALWAYS, SCHEDULE, QUOTA].contains(&input.mode.as_str()) {
         return Err("Mode de blocage inconnu".into());
     }
@@ -298,21 +370,48 @@ pub fn save(conn: &Connection, input: RuleInput) -> Result<i64, String> {
     if input.mode == QUOTA && !(1..=MINUTES_PER_DAY).contains(&input.quota_min) {
         return Err("Choisis un quota entre 1 minute et 24 heures".into());
     }
-    let app_id = match (input.app_id, input.domain.as_deref()) {
-        (_, Some(domain)) => {
-            let domain = categories::clean_domain(domain)
-                .ok_or_else(|| "Ce n'est pas une adresse de site valide (exemple : instagram.com)".to_string())?;
-            db::ensure_site(conn, &domain, categories::site_category(&domain)).map_err(|e| e.to_string())?
+    let app_id = if let Some(domain) = input.domain.as_deref() {
+        let domain = categories::clean_domain(domain)
+            .ok_or_else(|| "Ce n'est pas une adresse de site valide (exemple : instagram.com)".to_string())?;
+        db::ensure_site(conn, &domain, categories::site_category(&domain)).map_err(|e| e.to_string())?
+    } else if let Some(id) = input.app_id {
+        let apps = db::apps(conn).map_err(|e| e.to_string())?;
+        let app = apps.get(&id).ok_or("Élément introuvable")?;
+        if is_protected(app) {
+            return Err("Les programmes de Windows ne peuvent pas être bloqués".into());
         }
-        (Some(id), None) => {
-            let apps = db::apps(conn).map_err(|e| e.to_string())?;
-            let app = apps.get(&id).ok_or("Élément introuvable")?;
-            if is_protected(app) {
-                return Err("Les programmes de Windows ne peuvent pas être bloqués".into());
+        id
+    } else if let Some(key) = input.app_key.as_deref() {
+        // A program never opened: register it now, from the Start menu's information.
+        match db::find_app(conn, key).map_err(|e| e.to_string())? {
+            Some((id, _)) => id,
+            None => {
+                let program = installed
+                    .iter()
+                    .find(|app| app.key == key)
+                    .ok_or("Ce logiciel n'est plus installé")?;
+                let exe = exe_name(&program.path).to_string();
+                let new = db::NewApp {
+                    path: program.key.clone(),
+                    kind: db::APP,
+                    category: categories::default_category(&exe),
+                    exe,
+                    name: program.name.clone(),
+                    icon: program.icon.clone(),
+                };
+                if is_protected(&db::App {
+                    path: new.path.clone(),
+                    name: String::new(),
+                    kind: db::APP.into(),
+                    category: String::new(),
+                }) {
+                    return Err("Les programmes de Windows ne peuvent pas être bloqués".into());
+                }
+                db::insert_app(conn, &new).map_err(|e| e.to_string())?
             }
-            id
         }
-        (None, None) => return Err("Choisis un site ou un logiciel".into()),
+    } else {
+        return Err("Choisis un site ou un logiciel".into());
     };
     let rule = db::Rule {
         id: 0,
@@ -326,6 +425,11 @@ pub fn save(conn: &Connection, input: RuleInput) -> Result<i64, String> {
         snooze_until: 0,
     };
     db::save_rule(conn, &rule).map_err(|e| e.to_string())
+}
+
+/// "c:\…\discord\*\discord.exe" → "discord.exe"
+fn exe_name(path: &str) -> &str {
+    path.rsplit(['\\', '/']).next().unwrap_or(path)
 }
 
 fn on_day(days: i64, date: NaiveDate) -> bool {
@@ -472,5 +576,55 @@ mod tests {
         assert!(is_protected(&app("c:\\windows\\explorer.exe")));
         assert!(is_protected(&app("c:\\users\\me\\appdata\\local\\temps ecran\\temps-ecran.exe")));
         assert!(!is_protected(&app("c:\\users\\me\\appdata\\local\\discord\\app-1\\discord.exe")));
+    }
+
+    #[test]
+    fn installed_programs_are_offered_once_then_saved_by_identity() {
+        let conn = db::open(std::path::Path::new(":memory:")).unwrap();
+        let folder = "c:\\program files\\blender foundation\\blender 5.3";
+        db::insert_app(
+            &conn,
+            &db::NewApp {
+                path: format!("{folder}\\blender.exe"),
+                kind: db::APP,
+                exe: "blender.exe".into(),
+                name: "Blender".into(),
+                category: categories::default_category("blender.exe"),
+                icon: None,
+            },
+        )
+        .unwrap();
+        let program = |key: &str, name: &str| InstalledApp {
+            key: key.into(),
+            path: key.into(),
+            name: name.into(),
+            icon: None,
+        };
+        let installed = [
+            // The Start menu opens Blender through its launcher: already offered as "Blender".
+            program(&format!("{folder}\\blender-launcher.exe"), "Blender 5.3"),
+            program("c:\\program files\\windowsapps\\spotifyab.spotifymusic_*", "Spotify"),
+        ];
+        let list = candidates(&conn, &installed).unwrap();
+        let names: Vec<&str> = list.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["Blender", "Spotify"]);
+        let spotify = &list[1];
+        assert_eq!((spotify.id, spotify.has_rule), (None, false));
+
+        let input = RuleInput {
+            app_id: None,
+            app_key: spotify.key.clone(),
+            domain: None,
+            mode: ALWAYS.into(),
+            start_min: 0,
+            end_min: 0,
+            days: 127,
+            quota_min: 0,
+        };
+        save(&conn, input, &installed).unwrap();
+        let list = candidates(&conn, &installed).unwrap();
+        let spotify = list.iter().find(|c| c.name == "Spotify").unwrap();
+        assert!(spotify.id.is_some() && spotify.key.is_none() && spotify.has_rule);
+        assert_eq!(list.len(), 2);
     }
 }

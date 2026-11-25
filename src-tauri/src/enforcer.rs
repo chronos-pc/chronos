@@ -61,16 +61,11 @@ fn enforce(
         return Ok(());
     }
     let apps = db::apps(conn)?;
-    // Paused apps, with the executable file name for a quick first match.
-    let targets: Vec<(&blocking::Pause, &db::App, &str)> = pauses
+    let targets: Vec<(&blocking::Pause, &db::App)> = pauses
         .iter()
         .filter_map(|pause| {
             let target = apps.get(&pause.app_id)?;
-            if target.kind != db::APP || blocking::is_protected(target) {
-                return None;
-            }
-            let file = target.path.rsplit('\\').next()?;
-            Some((pause, target, file))
+            (target.kind == db::APP && !blocking::is_protected(target)).then_some((pause, target))
         })
         .collect();
     if targets.is_empty() {
@@ -79,20 +74,21 @@ fn enforce(
     }
 
     let mut still_running = HashSet::new();
-    for (pid, exe) in crate::platform::processes() {
+    for (pid, _) in crate::platform::processes() {
         if pid == own_pid {
             continue;
         }
-        let exe = exe.to_lowercase();
-        let Some((pause, target, _)) = targets.iter().find(|(_, _, file)| *file == exe) else {
+        // The program, its launcher or helpers, or anything in the same Store package.
+        let Some(running) = crate::platform::process_path(pid).map(|path| crate::identity::app_key(&path))
+        else {
             continue;
         };
-        // Same file name is not enough: check the full path.
-        if crate::platform::process_path(pid).map(|path| path.to_lowercase()).as_deref()
-            != Some(target.path.as_str())
-        {
+        let Some((pause, target)) = targets
+            .iter()
+            .find(|(_, target)| crate::identity::same_app(&target.path, &running))
+        else {
             continue;
-        }
+        };
         still_running.insert(pid);
         match closing.get(&pid) {
             None => {
