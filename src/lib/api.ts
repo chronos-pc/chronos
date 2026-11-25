@@ -1,9 +1,10 @@
 /*
  * Calls to the Rust side. In a plain browser (npm run dev) there is no tracker:
- * the dashboard shows example data instead.
+ * the screens show example data instead.
  */
-import { mockDashboard } from './mock';
-import type { Dashboard, Period, TrackerStatus } from './types';
+import type { CategoryId } from './categories';
+import { mockDashboard, mockUsage, setMockCategory } from './mock';
+import type { Dashboard, Period, TrackerStatus, Usage } from './types';
 import { isTauri } from './window';
 
 export const isPreview = !isTauri;
@@ -15,6 +16,19 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 
 export function fetchDashboard(period: Period): Promise<Dashboard> {
   return isTauri ? call<Dashboard>('get_dashboard', { period }) : Promise.resolve(mockDashboard(period));
+}
+
+export function fetchUsage(period: Period): Promise<Usage> {
+  return isTauri ? call<Usage>('get_usage', { period }) : Promise.resolve(mockUsage(period));
+}
+
+/** Recolors the app or website and its whole history. */
+export function saveCategory(id: number, category: CategoryId): Promise<void> {
+  if (!isTauri) {
+    setMockCategory(id, category);
+    return Promise.resolve();
+  }
+  return call<void>('set_category', { id, category });
 }
 
 export function fetchStatus(): Promise<TrackerStatus> {

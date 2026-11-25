@@ -1,4 +1,5 @@
-//! Background loop: every second, note which app is in front and extend its session.
+//! Background loop: every second, note which app (or which website, when the browser
+//! extension tells us) is in front, and extend its session.
 
 use crate::{categories, db, platform};
 use rusqlite::Connection;
@@ -10,12 +11,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// No keyboard or mouse input for this long means the user has left…
 const IDLE_AFTER_SECS: u64 = 3 * 60;
-/// …unless an app keeps the screen awake (a video), up to this long.
+/// …unless a video plays (screen kept awake, or a tab playing sound), up to this long.
 const IDLE_WITH_VIDEO_MAX_SECS: u64 = 4 * 60 * 60;
 /// How often the running session is written to disk.
 const SAVE_EVERY_SECS: i64 = 5;
 /// A pause longer than this (sleep, hibernation) starts a new session.
 const MAX_GAP_SECS: i64 = 3;
+/// The extension reports every 5 s: older news means it is gone.
+const TAB_FRESH_SECS: i64 = 15;
 const ICON_SIZE: u32 = 64;
 /// Identity used for apps whose path Windows hides (run as administrator).
 const PROTECTED_KEY: &str = "protected";
@@ -25,7 +28,7 @@ const PROTECTED_KEY: &str = "protected";
 pub struct LiveStatus {
     /// "starting", "active", "idle" or "locked"
     pub state: &'static str,
-    /// Name of the app being counted, if any.
+    /// Name of the app or website being counted, if any.
     pub app: Option<String>,
 }
 
@@ -41,6 +44,8 @@ impl LiveStatus {
 enum Seen {
     /// An app is in front and the user is there.
     App { key: String, path: Option<String> },
+    /// A website is in front of the browser and the user is there.
+    Site { domain: String },
     /// This app's own window is in front: not counted.
     Own,
     /// No window in front for a moment (switching windows): keep things as they are.
@@ -69,57 +74,51 @@ fn run(conn: Connection, status: Arc<Mutex<LiveStatus>>) {
     let mut running: Option<Running> = None;
     loop {
         let now = unix_now();
-        let update = match observe(own_pid) {
-            Seen::App { key, path } => match resolve_app(&conn, &mut known, &key, path.as_deref()) {
-                Some((app, name)) => {
-                    track(&conn, &mut running, app, now);
-                    Some(("active", Some(name)))
-                }
-                None => {
-                    stop(&conn, &mut running);
-                    Some(("active", None))
-                }
-            },
-            Seen::Own => {
-                stop(&conn, &mut running);
-                Some(("active", None))
-            }
+        let counted = match observe(&conn, own_pid, now) {
+            Seen::App { key, path } => Some(resolve_app(&conn, &mut known, &key, path.as_deref())),
+            Seen::Site { domain } => Some(resolve_site(&conn, &mut known, &domain)),
+            Seen::Own => Some(None),
             Seen::Nothing => None,
             Seen::Idle => {
                 stop(&conn, &mut running);
-                Some(("idle", None))
+                set_status(&status, "idle", None);
+                None
             }
             Seen::Locked => {
                 stop(&conn, &mut running);
-                Some(("locked", None))
+                set_status(&status, "locked", None);
+                None
             }
         };
-        if let Some((state, app)) = update {
-            if let Ok(mut live) = status.lock() {
-                live.state = state;
-                live.app = app;
+        match counted {
+            Some(Some((app, name))) => {
+                track(&conn, &mut running, app, now);
+                set_status(&status, "active", Some(name));
             }
+            Some(None) => {
+                stop(&conn, &mut running);
+                set_status(&status, "active", None);
+            }
+            None => {}
         }
         std::thread::sleep(Duration::from_secs(1));
     }
 }
 
-fn observe(own_pid: u32) -> Seen {
-    if platform::screensaver_running() {
-        return Seen::Idle;
+fn set_status(status: &Mutex<LiveStatus>, state: &'static str, app: Option<String>) {
+    if let Ok(mut live) = status.lock() {
+        live.state = state;
+        live.app = app;
     }
-    let idle = platform::idle_seconds();
-    let watching = idle < IDLE_WITH_VIDEO_MAX_SECS && platform::display_required();
-    if idle >= IDLE_AFTER_SECS && !watching {
+}
+
+fn observe(conn: &Connection, own_pid: u32, now: i64) -> Seen {
+    if platform::screensaver_running() {
         return Seen::Idle;
     }
     let Some(front) = platform::foreground_app() else {
         return Seen::Nothing;
     };
-    if front.pid == own_pid {
-        // Our window hidden in the tray can still hold the focus: the user sees something else.
-        return if front.visible { Seen::Own } else { Seen::Nothing };
-    }
     let key = match &front.path {
         Some(path) => path.to_lowercase(),
         None => PROTECTED_KEY.to_string(),
@@ -127,9 +126,30 @@ fn observe(own_pid: u32) -> Seen {
     if key.ends_with("\\lockapp.exe") {
         return Seen::Locked;
     }
-    Seen::App {
-        key,
-        path: front.path,
+    // In a browser with our extension: which website is in front, and does it play sound?
+    let exe = Path::new(&key)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let tab = categories::browser_of(&exe)
+        .and_then(|browser| db::browser_tab(conn, browser).ok().flatten())
+        .filter(|tab| now - tab.updated <= TAB_FRESH_SECS);
+
+    let idle = platform::idle_seconds();
+    let playing = tab.as_ref().is_some_and(|tab| tab.audible) || platform::display_required();
+    if idle >= IDLE_AFTER_SECS && !(idle < IDLE_WITH_VIDEO_MAX_SECS && playing) {
+        return Seen::Idle;
+    }
+    if front.pid == own_pid {
+        // Our window hidden in the tray can still hold the focus: the user sees something else.
+        return if front.visible { Seen::Own } else { Seen::Nothing };
+    }
+    match tab.and_then(|tab| tab.domain) {
+        Some(domain) => Seen::Site { domain },
+        None => Seen::App {
+            key,
+            path: front.path,
+        },
     }
 }
 
@@ -173,20 +193,30 @@ fn stop(conn: &Connection, running: &mut Option<Running>) {
     }
 }
 
-fn resolve_app(
+/// Finds an app or site by key, registering it the first time it is seen.
+fn resolve(
     conn: &Connection,
     known: &mut HashMap<String, (i64, String)>,
     key: &str,
-    path: Option<&str>,
+    register: impl FnOnce() -> Option<db::NewApp>,
 ) -> Option<(i64, String)> {
     if let Some(found) = known.get(key) {
         return Some(found.clone());
     }
     let found = match db::find_app(conn, key) {
         Ok(Some(found)) => found,
-        Ok(None) => register_app(conn, key, path)?,
+        Ok(None) => {
+            let new = register()?;
+            match db::insert_app(conn, &new) {
+                Ok(id) => (id, new.name),
+                Err(error) => {
+                    log::warn!("cannot register {key}: {error}");
+                    return None;
+                }
+            }
+        }
         Err(error) => {
-            log::warn!("cannot look up an app: {error}");
+            log::warn!("cannot look up {key}: {error}");
             return None;
         }
     };
@@ -194,26 +224,50 @@ fn resolve_app(
     Some(found)
 }
 
-/// First time an app is seen: name, category and icon, stored once.
-fn register_app(conn: &Connection, key: &str, path: Option<&str>) -> Option<(i64, String)> {
-    let exe = path
-        .and_then(|p| Path::new(p).file_name())
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let name = categories::display_name_override(&exe)
-        .map(str::to_string)
-        .or_else(|| path.and_then(platform::file_description))
-        .or_else(|| (!exe.is_empty()).then(|| pretty_name(&exe)))
-        .unwrap_or_else(|| "Application protégée".to_string());
-    let category = categories::default_category(&exe);
-    let icon = path.and_then(|p| platform::icon_png(p, ICON_SIZE));
-    match db::insert_app(conn, key, &exe, &name, category, icon.as_deref()) {
-        Ok(id) => Some((id, name)),
-        Err(error) => {
-            log::warn!("cannot register {exe}: {error}");
-            None
-        }
-    }
+fn resolve_app(
+    conn: &Connection,
+    known: &mut HashMap<String, (i64, String)>,
+    key: &str,
+    path: Option<&str>,
+) -> Option<(i64, String)> {
+    resolve(conn, known, key, || {
+        // First time this app is seen: name, category and icon, stored once.
+        let exe = path
+            .and_then(|p| Path::new(p).file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let name = categories::display_name_override(&exe)
+            .map(str::to_string)
+            .or_else(|| path.and_then(platform::file_description))
+            .or_else(|| (!exe.is_empty()).then(|| pretty_name(&exe)))
+            .unwrap_or_else(|| "Application protégée".to_string());
+        Some(db::NewApp {
+            path: key.to_string(),
+            kind: db::APP,
+            category: categories::default_category(&exe),
+            icon: path.and_then(|p| platform::icon_png(p, ICON_SIZE)),
+            exe,
+            name,
+        })
+    })
+}
+
+fn resolve_site(
+    conn: &Connection,
+    known: &mut HashMap<String, (i64, String)>,
+    domain: &str,
+) -> Option<(i64, String)> {
+    let key = format!("site:{domain}");
+    resolve(conn, known, &key, || {
+        Some(db::NewApp {
+            path: key.clone(),
+            kind: db::SITE,
+            exe: String::new(),
+            name: domain.to_string(),
+            category: categories::site_category(domain),
+            icon: None,
+        })
+    })
 }
 
 /// "notepad.exe" → "Notepad"
@@ -244,5 +298,19 @@ mod tests {
     fn pretty_names_capitalize_the_file_stem() {
         assert_eq!(pretty_name("notepad.exe"), "Notepad");
         assert_eq!(pretty_name("Code.EXE"), "Code");
+    }
+
+    #[test]
+    fn sites_are_registered_once_with_their_category() {
+        let conn = db::open(Path::new(":memory:")).unwrap();
+        let mut known = HashMap::new();
+        let (first, name) = resolve_site(&conn, &mut known, "tiktok.com").unwrap();
+        known.clear(); // force a lookup in the database
+        let (second, _) = resolve_site(&conn, &mut known, "tiktok.com").unwrap();
+        assert_eq!(first, second);
+        assert_eq!(name, "tiktok.com");
+        let apps = db::apps(&conn).unwrap();
+        assert_eq!(apps[&first].kind, db::SITE);
+        assert_eq!(apps[&first].category, categories::SOCIAL);
     }
 }

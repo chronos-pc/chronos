@@ -1,9 +1,11 @@
+mod bridge;
 mod categories;
 mod db;
 mod platform;
 mod stats;
 mod tracker;
 
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tauri::{
     AppHandle, Manager, State, WindowEvent,
@@ -14,16 +16,42 @@ use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 /// Passed when Windows starts the app at login: stay in the tray, no window.
 const START_HIDDEN_FLAG: &str = "--minimized";
+const DB_FILE: &str = "usage.db";
 
 struct AppState {
     db: Mutex<rusqlite::Connection>,
     status: Arc<Mutex<tracker::LiveStatus>>,
 }
 
+fn database<'a>(
+    state: &'a State<'_, AppState>,
+) -> Result<std::sync::MutexGuard<'a, rusqlite::Connection>, String> {
+    state.db.lock().map_err(|_| "Base de données indisponible".to_string())
+}
+
 #[tauri::command]
 fn get_dashboard(period: stats::Period, state: State<'_, AppState>) -> Result<stats::Dashboard, String> {
-    let conn = state.db.lock().map_err(|_| "Base de données indisponible".to_string())?;
+    let conn = database(&state)?;
     stats::dashboard(&conn, period).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn get_usage(period: stats::Period, state: State<'_, AppState>) -> Result<stats::Usage, String> {
+    let conn = database(&state)?;
+    stats::usage(&conn, period).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn set_category(id: i64, category: String, state: State<'_, AppState>) -> Result<(), String> {
+    if !categories::is_valid(&category) {
+        return Err(format!("Catégorie inconnue : {category}"));
+    }
+    let conn = database(&state)?;
+    match db::set_category(&conn, id, &category) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err("Élément introuvable".into()),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 #[tauri::command]
@@ -59,14 +87,19 @@ fn show_main_window(app: &AppHandle) {
     }
 }
 
+/// `%APPDATA%\<identifier>`: the installed app and the development build each have theirs.
+fn data_dir(identifier: &str) -> PathBuf {
+    std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join(identifier)
+}
+
 /// Development helper: `temps-ecran --dump-dashboard day|week|month` prints what the
-/// dashboard would receive, using the data of the installed app.
-fn dump_dashboard(period: &str) -> Result<(), Box<dyn std::error::Error>> {
+/// dashboard would receive.
+fn dump_dashboard(db_path: &Path, period: &str) -> Result<(), Box<dyn std::error::Error>> {
     let period: stats::Period = serde_json::from_value(serde_json::Value::from(period))?;
-    let db_path = std::path::PathBuf::from(std::env::var("APPDATA")?)
-        .join("com.tempsecran.desktop")
-        .join("usage.db");
-    let conn = db::open(&db_path)?;
+    let conn = db::open(db_path)?;
     let mut dashboard = serde_json::to_value(stats::dashboard(&conn, period)?)?;
     // Icons are long base64 strings: show their size only.
     if let Some(top) = dashboard["top"].as_array_mut() {
@@ -82,11 +115,38 @@ fn dump_dashboard(period: &str) -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let context = tauri::generate_context!();
+    let data_dir = data_dir(&context.config().identifier);
+    let db_path = data_dir.join(DB_FILE);
     let args: Vec<String> = std::env::args().collect();
+
+    // Started by Firefox for the extension: relay the tab in front, no window.
+    if bridge::is_native_messaging_launch(&args) {
+        let _ = std::fs::create_dir_all(&data_dir);
+        if let Err(error) = bridge::serve(&db_path) {
+            eprintln!("bridge: {error}");
+        }
+        return;
+    }
+
     if cfg!(debug_assertions) {
+        // Development helper: time how long reading an executable's name and icon takes.
+        if let Some(i) = args.iter().position(|arg| arg == "--probe-app") {
+            for path in &args[i + 1..] {
+                let start = std::time::Instant::now();
+                let name = platform::file_description(path);
+                let after_name = start.elapsed();
+                let icon = platform::icon_png(path, 64).map(|png| png.len());
+                println!(
+                    "{path}\n  nom : {name:?} ({after_name:?})\n  icône : {icon:?} octets ({:?} au total)",
+                    start.elapsed()
+                );
+            }
+            return;
+        }
         if let Some(i) = args.iter().position(|arg| arg == "--dump-dashboard") {
             let period = args.get(i + 1).map(String::as_str).unwrap_or("day");
-            if let Err(error) = dump_dashboard(period) {
+            if let Err(error) = dump_dashboard(&db_path, period) {
                 eprintln!("{error}");
             }
             return;
@@ -102,7 +162,7 @@ pub fn run() {
             MacosLauncher::LaunchAgent,
             Some(vec![START_HIDDEN_FLAG]),
         ))
-        .setup(|app| {
+        .setup(move |app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(
                     tauri_plugin_log::Builder::default()
@@ -111,18 +171,21 @@ pub fn run() {
                 )?;
             }
 
-            // Local database, in the app's own data folder.
-            let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
-            let db_path = data_dir.join("usage.db");
             let conn = db::open(&db_path)?;
 
-            // The installed app starts with Windows by default (the user can turn it off).
-            if !cfg!(debug_assertions) && db::setting(&conn, "autostart_initialized")?.is_none() {
-                if let Err(error) = app.autolaunch().enable() {
-                    log::warn!("cannot enable start with Windows: {error}");
+            if !cfg!(debug_assertions) {
+                // The installed app starts with Windows by default (the user can turn it off).
+                if db::setting(&conn, "autostart_initialized")?.is_none() {
+                    if let Err(error) = app.autolaunch().enable() {
+                        log::warn!("cannot enable start with Windows: {error}");
+                    }
+                    db::set_setting(&conn, "autostart_initialized", "1")?;
                 }
-                db::set_setting(&conn, "autostart_initialized", "1")?;
+                // Lets the Firefox extension find the bridge (development builds leave it alone).
+                if let Err(error) = bridge::register(&data_dir) {
+                    log::warn!("cannot register the Firefox bridge: {error}");
+                }
             }
 
             let status = Arc::new(Mutex::new(tracker::LiveStatus::starting()));
@@ -177,10 +240,12 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_dashboard,
+            get_usage,
+            set_category,
             get_status,
             get_autostart,
             set_autostart
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running tauri application");
 }

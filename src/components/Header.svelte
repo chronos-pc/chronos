@@ -3,6 +3,7 @@
   import Segmented from './Segmented.svelte';
   import { isPreview } from '../lib/api';
   import { formatToday } from '../lib/format';
+  import { PERIODS } from '../lib/periods';
   import { prefs, setSound } from '../lib/prefs.svelte';
   import { showToast } from '../lib/toast.svelte';
   import type { Period, TrackerStatus } from '../lib/types';
@@ -20,12 +21,6 @@
     focusRunning: boolean;
     onfocus: () => void;
   } = $props();
-
-  const PERIODS: { value: Period; label: string }[] = [
-    { value: 'day', label: 'Jour' },
-    { value: 'week', label: 'Semaine' },
-    { value: 'month', label: 'Mois' },
-  ];
 
   const today = formatToday();
   const live = $derived(describe(status));

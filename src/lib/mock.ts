@@ -5,7 +5,7 @@
  */
 import { CATEGORY_ORDER, type CategoryId } from './categories';
 import type { IconName } from './icons';
-import type { Bucket, Dashboard, Period, TopApp } from './types';
+import type { Bucket, Dashboard, Period, TopApp, Usage } from './types';
 
 export interface BlockRule {
   id: string;
@@ -51,8 +51,15 @@ function dayList(count: number, perDay: number): Bucket[] {
   }));
 }
 
+/** Stable ids, so an app keeps its identity from one period to another. */
+const IDS = new Map<string, number>();
+
 function top(entries: [string, CategoryId, number][]): TopApp[] {
-  return entries.map(([name, category, minutes], id) => ({ id, name, category, minutes, icon: null }));
+  return entries.map(([name, category, minutes]) => {
+    if (!IDS.has(name)) IDS.set(name, IDS.size + 1);
+    const kind = name.includes('.') ? 'site' : 'app';
+    return { id: IDS.get(name)!, name, kind, category, minutes, icon: null };
+  });
 }
 
 const HEATMAP = Array.from({ length: 7 }, (_, day) =>
@@ -123,6 +130,45 @@ const PREVIEW: Record<Period, Dashboard> = {
   },
 };
 
+/** The history page lists more than the top five. */
+const EXTRA: Record<Period, [string, CategoryId, number][]> = {
+  day: [
+    ['Firefox', 'other', 12],
+    ['github.com', 'work', 9],
+    ['Explorateur de fichiers', 'other', 6],
+    ['instagram.com', 'social', 4],
+  ],
+  week: [
+    ['Firefox', 'other', 64],
+    ['github.com', 'work', 58],
+    ['instagram.com', 'social', 41],
+    ['Explorateur de fichiers', 'other', 33],
+  ],
+  month: [
+    ['Firefox', 'other', 250],
+    ['github.com', 'work', 236],
+    ['instagram.com', 'social', 180],
+    ['Explorateur de fichiers', 'other', 140],
+  ],
+};
+
+const USAGE: Record<Period, Usage> = {
+  day: { totalMinutes: PREVIEW.day.totalMinutes, items: [...PREVIEW.day.top, ...top(EXTRA.day)] },
+  week: { totalMinutes: PREVIEW.week.totalMinutes, items: [...PREVIEW.week.top, ...top(EXTRA.week)] },
+  month: { totalMinutes: PREVIEW.month.totalMinutes, items: [...PREVIEW.month.top, ...top(EXTRA.month)] },
+};
+
 export function mockDashboard(period: Period): Dashboard {
-  return PREVIEW[period];
+  return structuredClone(PREVIEW[period]);
+}
+
+export function mockUsage(period: Period): Usage {
+  return structuredClone(USAGE[period]);
+}
+
+/** Preview only: remember a category change so the screens reflect it. */
+export function setMockCategory(id: number, category: CategoryId): void {
+  for (const list of [...Object.values(PREVIEW).map((d) => d.top), ...Object.values(USAGE).map((u) => u.items)]) {
+    for (const item of list) if (item.id === id) item.category = category;
+  }
 }

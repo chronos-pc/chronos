@@ -11,9 +11,11 @@ export interface Bucket {
   future: boolean;
 }
 
+/** An app or a website, with the time spent on it. */
 export interface TopApp {
   id: number;
   name: string;
+  kind: 'app' | 'site';
   category: CategoryId;
   minutes: number;
   /** PNG data URL of the app's icon, when Windows provides one. */
@@ -37,11 +39,17 @@ export interface Dashboard {
   heatmap: number[][];
 }
 
+/** What the `get_usage` command returns: everything used in a period. */
+export interface Usage {
+  totalMinutes: number;
+  items: TopApp[];
+}
+
 export type TrackerState = 'starting' | 'active' | 'idle' | 'locked';
 
 export interface TrackerStatus {
   state: TrackerState;
-  /** App being counted right now. */
+  /** App or website being counted right now. */
   app: string | null;
 }
 

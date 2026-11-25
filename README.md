@@ -2,7 +2,7 @@
 
 Une application Windows open source pour voir où passe ton temps, logiciel par logiciel et site par site, et mettre en pause ce qui te distrait.
 
-> En développement. Étape actuelle : l'interface et le squelette de l'application.
+> En développement. Déjà là : le suivi des logiciels, le temps par site dans Firefox et les catégories. À venir : les blocages.
 
 ## Ce qu'elle fera
 
@@ -24,6 +24,12 @@ npm run tauri build   # crée l'installateur Windows
 
 L'interface est en Svelte 5 dans `src/`, le cœur natif en Rust (Tauri 2) dans `src-tauri/`.
 Toutes les couleurs, tailles et animations sont définies dans `src/styles/tokens.css`.
+
+## Extension Firefox
+
+L'extension (dossier `extension/firefox/`) indique à l'application le site affiché : son nom de domaine seulement, jamais l'adresse complète ni le contenu des pages. Elle communique uniquement avec l'application installée sur le PC, par la messagerie native de Firefox.
+
+Pour l'essayer : dans Firefox, ouvre `about:debugging#/runtime/this-firefox`, clique sur « Charger un module complémentaire temporaire… » et choisis `extension/firefox/manifest.json`. L'application (version 0.2 ou plus récente) doit avoir été lancée au moins une fois.
 
 ## Licence
 

@@ -4079,7 +4079,7 @@ dependencies = [
 
 [[package]]
 name = "temps-ecran"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "log",
@@ -4093,6 +4093,7 @@ dependencies = [
  "tauri-plugin-log",
  "tauri-plugin-single-instance",
  "windows",
+ "windows-registry",
 ]
 
 [[package]]

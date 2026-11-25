@@ -1,8 +1,8 @@
 <script lang="ts">
   import { fade } from 'svelte/transition';
-  import { backOut, cubicOut } from 'svelte/easing';
   import { formatMinutes } from '../lib/format';
   import { play } from '../lib/sound';
+  import { sheetIn, sheetOut } from '../lib/transitions';
 
   let { open = $bindable(false), onstart }: { open?: boolean; onstart: (minutes: number) => void } = $props();
 
@@ -26,22 +26,6 @@
 
   function onkeydown(event: KeyboardEvent) {
     if (open && event.key === 'Escape') close();
-  }
-
-  // Sheet rises with a slight overshoot, and leaves with a quick fade.
-  function sheetIn(_node: Element) {
-    return {
-      duration: 550,
-      easing: backOut,
-      css: (t: number) => `transform: translateY(${(1 - t) * 30}px) scale(${0.94 + 0.06 * t}); opacity: ${Math.min(1, t * 2)}`,
-    };
-  }
-  function sheetOut(_node: Element) {
-    return {
-      duration: 200,
-      easing: cubicOut,
-      css: (t: number) => `transform: scale(${0.96 + 0.04 * t}); opacity: ${t}`,
-    };
   }
 </script>
 

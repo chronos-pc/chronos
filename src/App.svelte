@@ -3,9 +3,11 @@
   import { fly } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import BlockList from './components/BlockList.svelte';
+  import CategorySheet from './components/CategorySheet.svelte';
   import FocusSheet from './components/FocusSheet.svelte';
   import Header from './components/Header.svelte';
   import Heatmap from './components/Heatmap.svelte';
+  import HistoryView from './components/HistoryView.svelte';
   import Nav from './components/Nav.svelte';
   import Placeholder from './components/Placeholder.svelte';
   import RhythmCard from './components/RhythmCard.svelte';
@@ -14,11 +16,12 @@
   import TitleBar from './components/TitleBar.svelte';
   import Toast from './components/Toast.svelte';
   import TopList from './components/TopList.svelte';
-  import { emptyDashboard, fetchDashboard, fetchStatus } from './lib/api';
+  import { emptyDashboard, fetchDashboard, fetchStatus, saveCategory } from './lib/api';
+  import { CATEGORIES, type CategoryId } from './lib/categories';
   import { formatClock, formatDelta, formatMinutes } from './lib/format';
   import { play } from './lib/sound';
   import { showToast } from './lib/toast.svelte';
-  import type { Dashboard, Period, TrackerStatus } from './lib/types';
+  import type { Dashboard, Period, TopApp, TrackerStatus } from './lib/types';
   import type { View } from './lib/views';
 
   /** Dashboard figures refresh this often while the window is open. */
@@ -79,6 +82,41 @@
     };
   });
 
+  // Category of an app or website, chosen from the dashboard or the history page.
+  let editing = $state<TopApp | null>(null);
+  /** Bumped after a change so the history page reloads. */
+  let revision = $state(0);
+
+  function editCategory(item: TopApp) {
+    play('open');
+    editing = item;
+  }
+
+  function closeCategory() {
+    editing = null;
+    play('close');
+  }
+
+  async function pickCategory(category: CategoryId) {
+    const item = editing;
+    editing = null;
+    if (!item) return;
+    if (category === item.category) {
+      play('close');
+      return;
+    }
+    try {
+      await saveCategory(item.id, category);
+      play('success');
+      showToast(`${item.name} · ${CATEGORIES[category].label}`, 'check', CATEGORIES[category].color);
+      revision += 1;
+      void load(period);
+    } catch (error) {
+      play('off');
+      showToast(String(error), 'close', 'var(--fg-2)');
+    }
+  }
+
   // Focus session (a countdown for now; real blocking comes with step 4)
   let sheetOpen = $state(false);
   let focusLeft = $state<number | null>(null);
@@ -135,7 +173,7 @@
           <div class="grid">
             <div class="span-5"><RingCard byCategory={dash.byCategory} {delta} /></div>
             <div class="span-7"><RhythmCard {dash} period={shown} /></div>
-            <div class="span-7"><TopList items={dash.top} /></div>
+            <div class="span-7"><TopList items={dash.top} onedit={editCategory} /></div>
             <div class="span-5"><BlockList /></div>
             <div class="span-12"><Heatmap data={dash.heatmap} /></div>
           </div>
@@ -146,11 +184,7 @@
             text="Ici, tu choisiras les sites et les logiciels à mettre en pause, avec des horaires et des quotas. Arrive à l'étape 4."
           />
         {:else if view === 'history'}
-          <Placeholder
-            icon="clock"
-            title="Historique"
-            text="Ton temps jour après jour, logiciel par logiciel. En attendant, le tableau de bord montre déjà tes vraies données du jour, de la semaine et du mois."
-          />
+          <HistoryView {revision} onedit={editCategory} />
         {:else}
           <Settings />
         {/if}
@@ -160,6 +194,7 @@
 </div>
 
 <FocusSheet bind:open={sheetOpen} onstart={startFocus} />
+<CategorySheet item={editing} onpick={pickCategory} onclose={closeCategory} />
 <Toast />
 
 <style>

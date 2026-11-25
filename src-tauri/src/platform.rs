@@ -198,7 +198,9 @@ mod imp {
                     {
                         let text = std::slice::from_raw_parts(value as *const u16, len as usize);
                         let text = String::from_utf16_lossy(text);
-                        let text = text.trim_end_matches('\0').trim();
+                        // Some files report a length past the end of the text: stop at the
+                        // first NUL ("Spotify\08\0FileV…" must read "Spotify").
+                        let text = text.split('\0').next().unwrap_or_default().trim();
                         if !text.is_empty() {
                             return Some(text.to_string());
                         }

@@ -1,5 +1,6 @@
-//! First guess of an app's category and display name, from its executable name.
-//! The user will be able to change categories later.
+//! First guess of the category of an app (from its executable name) or of a website
+//! (from its domain), and display names for parts of Windows. The user can change
+//! any category from the interface.
 
 pub const WORK: &str = "work";
 pub const SOCIAL: &str = "social";
@@ -36,6 +37,33 @@ const VIDEO_APPS: &[&str] = &[
     "netflix.exe", "primevideo.exe", "disneyplus.exe", "plex.exe", "kodi.exe", "twitch.exe",
 ];
 
+// Websites match their domain and every subdomain (youtube.com covers music.youtube.com).
+const WORK_SITES: &[&str] = &[
+    "github.com", "gitlab.com", "stackoverflow.com", "notion.so", "notion.com", "figma.com",
+    "docs.google.com", "drive.google.com", "mail.google.com", "calendar.google.com",
+    "meet.google.com", "gemini.google.com", "outlook.live.com", "outlook.office.com",
+    "office.com", "teams.microsoft.com", "claude.ai", "chatgpt.com", "chat.mistral.ai",
+    "canva.com", "trello.com", "slack.com", "miro.com", "linear.app", "asana.com",
+    "clickup.com", "dropbox.com", "wetransfer.com", "deepl.com", "elevenlabs.io",
+    "capcut.com", "overleaf.com",
+];
+
+const SOCIAL_SITES: &[&str] = &[
+    "tiktok.com", "instagram.com", "facebook.com", "x.com", "twitter.com", "reddit.com",
+    "snapchat.com", "pinterest.com", "threads.net", "threads.com", "bsky.app",
+    "linkedin.com", "discord.com", "whatsapp.com", "messenger.com", "telegram.org",
+    "tumblr.com", "mastodon.social",
+];
+
+const VIDEO_SITES: &[&str] = &[
+    "youtube.com", "youtu.be", "twitch.tv", "kick.com", "netflix.com", "primevideo.com",
+    "disneyplus.com", "crunchyroll.com", "vimeo.com", "dailymotion.com", "canalplus.com",
+    "france.tv", "arte.tv", "molotov.tv", "max.com", "spotify.com", "deezer.com",
+];
+
+/// Browsers whose extension can report the website in front.
+const BROWSERS: &[(&str, &str)] = &[("firefox.exe", "firefox")];
+
 pub fn default_category(exe: &str) -> &'static str {
     let exe = exe.to_ascii_lowercase();
     let exe = exe.as_str();
@@ -48,6 +76,56 @@ pub fn default_category(exe: &str) -> &'static str {
     } else {
         OTHER
     }
+}
+
+pub fn site_category(domain: &str) -> &'static str {
+    let matches = |sites: &[&str]| {
+        sites
+            .iter()
+            .any(|site| domain == *site || domain.ends_with(&format!(".{site}")))
+    };
+    if matches(WORK_SITES) {
+        WORK
+    } else if matches(SOCIAL_SITES) {
+        SOCIAL
+    } else if matches(VIDEO_SITES) {
+        VIDEO
+    } else {
+        OTHER
+    }
+}
+
+/// "firefox.exe" → Some("firefox") when a browser extension can tell which site is in front.
+pub fn browser_of(exe: &str) -> Option<&'static str> {
+    let exe = exe.to_ascii_lowercase();
+    BROWSERS
+        .iter()
+        .find(|(name, _)| *name == exe)
+        .map(|(_, browser)| *browser)
+}
+
+/// Normalizes a domain sent by the extension ("WWW.YouTube.com." → "youtube.com").
+/// Anything that does not look like a domain is refused.
+pub fn clean_domain(raw: &str) -> Option<String> {
+    let domain = raw.trim().trim_end_matches('.').to_ascii_lowercase();
+    let domain = domain
+        .strip_prefix("www.")
+        .or_else(|| domain.strip_prefix("m."))
+        .unwrap_or(&domain)
+        .to_string();
+    let valid = !domain.is_empty()
+        && domain.len() <= 253
+        && domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.starts_with('-')
+        && domain
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+    valid.then_some(domain)
+}
+
+pub fn is_valid(category: &str) -> bool {
+    ALL.contains(&category)
 }
 
 /// Clearer names for parts of Windows whose own names are cryptic.
@@ -75,12 +153,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn guesses_categories_case_insensitively() {
+    fn guesses_app_categories_case_insensitively() {
         assert_eq!(default_category("Code.exe"), WORK);
         assert_eq!(default_category("Discord.exe"), SOCIAL);
         assert_eq!(default_category("vlc.exe"), VIDEO);
         assert_eq!(default_category("firefox.exe"), OTHER);
         assert_eq!(index(SOCIAL), 1);
         assert_eq!(index("unknown"), 3);
+    }
+
+    #[test]
+    fn guesses_site_categories_with_subdomains() {
+        assert_eq!(site_category("youtube.com"), VIDEO);
+        assert_eq!(site_category("music.youtube.com"), VIDEO);
+        assert_eq!(site_category("tiktok.com"), SOCIAL);
+        assert_eq!(site_category("docs.google.com"), WORK);
+        assert_eq!(site_category("google.com"), OTHER);
+        // "notyoutube.com" must not pass for youtube.com
+        assert_eq!(site_category("notyoutube.com"), OTHER);
+    }
+
+    #[test]
+    fn cleans_domains_and_refuses_garbage() {
+        assert_eq!(clean_domain("WWW.YouTube.com.").as_deref(), Some("youtube.com"));
+        assert_eq!(clean_domain("m.facebook.com").as_deref(), Some("facebook.com"));
+        assert_eq!(clean_domain("localhost"), None);
+        assert_eq!(clean_domain("exa mple.com"), None);
+        assert_eq!(clean_domain("javascript:alert(1)"), None);
+        assert_eq!(clean_domain(""), None);
+    }
+
+    #[test]
+    fn knows_which_browsers_report_sites() {
+        assert_eq!(browser_of("Firefox.EXE"), Some("firefox"));
+        assert_eq!(browser_of("chrome.exe"), None);
     }
 }

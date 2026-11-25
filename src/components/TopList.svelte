@@ -3,47 +3,40 @@
   import { backOut } from 'svelte/easing';
   import AppIcon from './AppIcon.svelte';
   import { spotlight } from '../lib/actions';
-  import { CATEGORIES, type CategoryId } from '../lib/categories';
+  import { CATEGORIES } from '../lib/categories';
   import { formatMinutes } from '../lib/format';
-  import type { IconName } from '../lib/icons';
   import type { TopApp } from '../lib/types';
 
-  let { items }: { items: TopApp[] } = $props();
-
-  /** Shown when Windows gives no icon for the app. */
-  const GLYPHS: Record<CategoryId, IconName> = {
-    work: 'doc',
-    social: 'chat',
-    video: 'play',
-    other: 'window',
-  };
+  let { items, onedit }: { items: TopApp[]; onedit: (item: TopApp) => void } = $props();
 
   const max = $derived(Math.max(1, ...items.map((item) => item.minutes)));
 </script>
 
 <section class="card glass spot" use:spotlight>
-  <h2 class="card-title">Les plus utilisés</h2>
+  <h2 class="card-title">Les plus utilisés <span class="hint">clique pour changer la catégorie</span></h2>
   {#if items.length === 0}
     <p class="empty">
-      Le suivi vient de commencer. Utilise ton PC normalement : tes logiciels apparaîtront ici dans
-      quelques instants.
+      Le suivi vient de commencer. Utilise ton PC normalement : tes logiciels et tes sites
+      apparaîtront ici dans quelques instants.
     </p>
   {:else}
     <ul>
       {#each items as item (item.id)}
         <!-- Rows slide to their new rank when the order changes. -->
-        <li class="row" animate:flip={{ duration: 600, easing: backOut }}>
-          <AppIcon icon={GLYPHS[item.category]} category={item.category} src={item.icon} />
-          <div class="middle">
-            <div class="name" title={item.name}>{item.name}</div>
-            <div class="track">
-              <i
-                style:width={`${(item.minutes / max) * 100}%`}
-                style:background={CATEGORIES[item.category].color}
-              ></i>
+        <li animate:flip={{ duration: 600, easing: backOut }}>
+          <button class="row" title={`${item.name} · ${CATEGORIES[item.category].label}`} onclick={() => onedit(item)}>
+            <AppIcon category={item.category} src={item.icon} kind={item.kind} name={item.name} />
+            <div class="middle">
+              <div class="name">{item.name}</div>
+              <div class="track">
+                <i
+                  style:width={`${(item.minutes / max) * 100}%`}
+                  style:background={CATEGORIES[item.category].color}
+                ></i>
+              </div>
             </div>
-          </div>
-          <div class="time">{formatMinutes(item.minutes)}</div>
+            <div class="time">{formatMinutes(item.minutes)}</div>
+          </button>
         </li>
       {/each}
     </ul>
@@ -61,13 +54,23 @@
     grid-template-columns: 40px minmax(0, 1fr) 72px;
     align-items: center;
     gap: 14px;
+    width: calc(100% + 16px);
     margin: 0 -8px;
     padding: 10px 8px;
     border-radius: 16px;
-    transition: background var(--dur-fast);
+    text-align: left;
+    transition:
+      background var(--dur-fast),
+      transform 0.35s var(--spring);
   }
   .row:hover {
     background: var(--fill-1);
+  }
+  .row:active {
+    transform: scale(0.98);
+  }
+  .middle {
+    min-width: 0;
   }
   .name {
     overflow: hidden;
@@ -86,7 +89,9 @@
     display: block;
     height: 100%;
     border-radius: 2px;
-    transition: width 1s var(--ease);
+    transition:
+      width 1s var(--ease),
+      background 0.4s;
     animation: fill 1s var(--ease) backwards;
   }
   @keyframes fill {

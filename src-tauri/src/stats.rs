@@ -38,6 +38,8 @@ pub struct Bucket {
 pub struct TopApp {
     pub id: i64,
     pub name: String,
+    /// "app" or "site"
+    pub kind: String,
     pub category: String,
     pub minutes: f64,
     /// PNG icon as a data URL.
@@ -62,6 +64,14 @@ pub struct Dashboard {
     pub heatmap: Vec<Vec<u8>>,
 }
 
+/// Every app and website used in a period, for the history page.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Usage {
+    pub total_minutes: f64,
+    pub items: Vec<TopApp>,
+}
+
 const TOP_APPS: usize = 5;
 const WEEKDAYS: [&str; 7] = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"];
 
@@ -73,14 +83,8 @@ pub fn dashboard(conn: &Connection, period: Period) -> rusqlite::Result<Dashboar
     let start = edges[0];
 
     let apps = db::apps(conn)?;
-    let category_of = |app_id: i64| {
-        apps.get(&app_id)
-            .map(|app| categories::index(&app.category))
-            .unwrap_or(3)
-    };
-
     let sessions = db::sessions_between(conn, start, now_ts)?;
-    let summary = summarize(&sessions, &edges, now_ts, category_of);
+    let summary = summarize(&sessions, &edges, now_ts, |id| category_index(&apps, id));
 
     let previous_end = previous_start + (now_ts - start);
     let previous_secs: i64 = db::sessions_between(conn, previous_start, previous_end)?
@@ -102,23 +106,7 @@ pub fn dashboard(conn: &Connection, period: Period) -> rusqlite::Result<Dashboar
         })
         .collect();
 
-    let mut ranking: Vec<(i64, i64)> = summary.per_app.iter().map(|(id, secs)| (*id, *secs)).collect();
-    ranking.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    let top = ranking
-        .into_iter()
-        .take(TOP_APPS)
-        .map(|(id, secs)| {
-            let app = apps.get(&id);
-            TopApp {
-                id,
-                name: app.map_or_else(|| "Application".to_string(), |a| a.name.clone()),
-                category: app.map_or_else(|| categories::OTHER.to_string(), |a| a.category.clone()),
-                minutes: minutes(secs),
-                icon: db::app_icon(conn, id).ok().flatten().map(|png| data_url(&png)),
-            }
-        })
-        .collect();
-
+    let top = ranked(conn, &apps, &summary.per_app, TOP_APPS);
     let [work, social, video, other] = summary.by_category.map(minutes);
     let (rhythm_label, axis) = labels(period, edges.len() - 1);
 
@@ -135,6 +123,51 @@ pub fn dashboard(conn: &Connection, period: Period) -> rusqlite::Result<Dashboar
         apps_used: summary.per_app.len() as u32,
         heatmap: heatmap(conn, monday(today), now_ts)?,
     })
+}
+
+pub fn usage(conn: &Connection, period: Period) -> rusqlite::Result<Usage> {
+    let now = Local::now();
+    let now_ts = now.timestamp();
+    let (edges, _) = period_edges(period, now.date_naive());
+    let apps = db::apps(conn)?;
+    let sessions = db::sessions_between(conn, edges[0], now_ts)?;
+    let summary = summarize(&sessions, &edges, now_ts, |id| category_index(&apps, id));
+    Ok(Usage {
+        total_minutes: minutes(summary.by_category.iter().sum()),
+        items: ranked(conn, &apps, &summary.per_app, usize::MAX),
+    })
+}
+
+fn category_index(apps: &HashMap<i64, db::App>, id: i64) -> usize {
+    apps.get(&id)
+        .map(|app| categories::index(&app.category))
+        .unwrap_or(3)
+}
+
+/// Apps and websites by time spent, most used first, with their icons.
+fn ranked(
+    conn: &Connection,
+    apps: &HashMap<i64, db::App>,
+    per_app: &HashMap<i64, i64>,
+    limit: usize,
+) -> Vec<TopApp> {
+    let mut ranking: Vec<(i64, i64)> = per_app.iter().map(|(id, secs)| (*id, *secs)).collect();
+    ranking.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    ranking
+        .into_iter()
+        .take(limit)
+        .map(|(id, secs)| {
+            let app = apps.get(&id);
+            TopApp {
+                id,
+                name: app.map_or_else(|| "Application".to_string(), |a| a.name.clone()),
+                kind: app.map_or_else(|| db::APP.to_string(), |a| a.kind.clone()),
+                category: app.map_or_else(|| categories::OTHER.to_string(), |a| a.category.clone()),
+                minutes: minutes(secs),
+                icon: db::app_icon(conn, id).ok().flatten().map(|png| data_url(&png)),
+            }
+        })
+        .collect()
 }
 
 /// Seconds of use split by category, by bucket and by app.
