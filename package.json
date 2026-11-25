@@ -1,7 +1,7 @@
 {
   "name": "temps-ecran",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Suivi du temps d'écran et blocage d'applications et de sites, pour Windows.",
   "license": "MIT",
   "type": "module",

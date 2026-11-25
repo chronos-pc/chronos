@@ -4,13 +4,15 @@ const dot = document.getElementById('dot');
 const status = document.getElementById('status');
 const detail = document.getElementById('detail');
 
-function show(connected, domain) {
+function show(connected, domain, paused) {
   dot.classList.toggle('on', connected);
   if (connected) {
     status.textContent = "Connecté à l'appli";
-    detail.textContent = domain
+    const counted = domain
       ? `Le temps passé sur ${domain} est compté.`
       : "Cette page n'est pas un site : elle compte comme Firefox.";
+    const pauses = paused > 0 ? ` ${paused} site${paused > 1 ? 's' : ''} en pause en ce moment.` : '';
+    detail.textContent = counted + pauses;
   } else {
     status.textContent = 'Appli introuvable';
     detail.textContent =
@@ -20,5 +22,5 @@ function show(connected, domain) {
 
 browser.runtime
   .sendMessage('status')
-  .then(({ connected, domain }) => show(connected, domain))
-  .catch(() => show(false, null));
+  .then(({ connected, domain, paused }) => show(connected, domain, paused ?? 0))
+  .catch(() => show(false, null, 0));

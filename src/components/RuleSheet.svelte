@@ -1,0 +1,576 @@
+<script lang="ts">
+  import { fade } from 'svelte/transition';
+  import AppIcon from './AppIcon.svelte';
+  import Icon from './Icon.svelte';
+  import { fetchCandidates } from '../lib/api';
+  import { DAY_NAMES, formatMinutes, formatTimeOfDay } from '../lib/format';
+  import { play } from '../lib/sound';
+  import { sheetIn, sheetOut } from '../lib/transitions';
+  import type { BlockCandidate, BlockMode, BlockRule, RuleInput } from '../lib/types';
+
+  /** Adds a rule (`rule` null) or edits one. `onsave` rejects with a sentence on error. */
+  let {
+    open,
+    rule = null,
+    onsave,
+    ondelete,
+    onclose,
+  }: {
+    open: boolean;
+    rule?: BlockRule | null;
+    onsave: (input: RuleInput) => Promise<void>;
+    ondelete: (rule: BlockRule) => void;
+    onclose: () => void;
+  } = $props();
+
+  const MODES: { value: BlockMode; label: string; hint: string }[] = [
+    { value: 'always', label: 'Toujours', hint: 'En pause tout le temps' },
+    { value: 'schedule', label: 'Horaires', hint: 'Entre deux heures' },
+    { value: 'quota', label: 'Quota', hint: 'Après un temps par jour' },
+  ];
+  const QUOTAS = [15, 30, 45, 60, 90, 120];
+  /** Every quarter of an hour, as minutes after midnight. */
+  const TIMES = Array.from({ length: 96 }, (_, i) => i * 15);
+  const DAY_LETTERS = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
+
+  // Form, reset each time the sheet opens.
+  let tab = $state<'site' | 'app'>('site');
+  let query = $state('');
+  let candidates = $state<BlockCandidate[]>([]);
+  let pickedId = $state<number | null>(null);
+  /** A website typed by the user and never visited. */
+  let pickedDomain = $state<string | null>(null);
+  let mode = $state<BlockMode>('always');
+  let startMin = $state(9 * 60);
+  let endMin = $state(18 * 60);
+  let days = $state(127);
+  let quotaMin = $state(30);
+  let error = $state('');
+  let saving = $state(false);
+
+  $effect(() => {
+    if (!open) return;
+    error = '';
+    saving = false;
+    query = '';
+    pickedDomain = null;
+    if (rule) {
+      tab = rule.kind;
+      pickedId = rule.appId;
+      mode = rule.mode;
+      startMin = rule.startMin;
+      endMin = rule.endMin;
+      days = rule.days;
+      quotaMin = rule.quotaMin || 30;
+    } else {
+      tab = 'site';
+      pickedId = null;
+      mode = 'always';
+      startMin = 9 * 60;
+      endMin = 18 * 60;
+      days = 127;
+      quotaMin = 30;
+      fetchCandidates()
+        .then((list) => (candidates = list))
+        .catch(() => (candidates = []));
+    }
+  });
+
+  /** "https://www.Instagram.com/explore" → "instagram.com" when it looks like a website. */
+  const typedDomain = $derived.by(() => {
+    const value = query
+      .trim()
+      .toLowerCase()
+      .replace(/^https?:\/\//, '')
+      .replace(/^(www|m)\./, '')
+      .split('/')[0];
+    return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(value) ? value : null;
+  });
+  const shown = $derived(
+    candidates
+      .filter((c) => c.kind === tab && c.name.toLowerCase().includes(query.trim().toLowerCase()))
+      .slice(0, 40),
+  );
+  const typedIsNew = $derived(
+    tab === 'site' && typedDomain !== null && !candidates.some((c) => c.kind === 'site' && c.name === typedDomain),
+  );
+
+  function chooseTab(next: 'site' | 'app') {
+    if (next === tab) return;
+    tab = next;
+    pickedId = null;
+    pickedDomain = null;
+    play('segment');
+  }
+
+  function pick(candidate: BlockCandidate) {
+    pickedId = candidate.id;
+    pickedDomain = null;
+    play('tap');
+  }
+
+  function pickTyped() {
+    pickedDomain = typedDomain;
+    pickedId = null;
+    play('tap');
+  }
+
+  function chooseMode(next: BlockMode) {
+    if (next === mode) return;
+    mode = next;
+    play('segment');
+  }
+
+  function toggleDay(index: number) {
+    days ^= 1 << index;
+    play('tap');
+  }
+
+  async function save() {
+    if (!rule && pickedId === null && !pickedDomain) {
+      error = 'Choisis un site ou un logiciel';
+      return;
+    }
+    if (mode !== 'always' && days === 0) {
+      error = 'Choisis au moins un jour';
+      return;
+    }
+    saving = true;
+    error = '';
+    const input: RuleInput = {
+      mode,
+      startMin: mode === 'schedule' ? startMin : 0,
+      endMin: mode === 'schedule' ? endMin : 0,
+      days: mode === 'always' ? 127 : days,
+      quotaMin: mode === 'quota' ? quotaMin : 0,
+    };
+    if (pickedDomain) input.domain = pickedDomain;
+    else input.appId = pickedId ?? rule?.appId;
+    try {
+      await onsave(input);
+    } catch (reason) {
+      error = String(reason);
+      saving = false;
+    }
+  }
+
+  function onkeydown(event: KeyboardEvent) {
+    if (open && event.key === 'Escape') onclose();
+  }
+</script>
+
+<svelte:window {onkeydown} />
+
+{#if open}
+  <div
+    class="scrim"
+    role="presentation"
+    transition:fade={{ duration: 250 }}
+    onclick={(event) => {
+      if (event.target === event.currentTarget) onclose();
+    }}
+  >
+    <div class="sheet glass" role="dialog" aria-modal="true" aria-labelledby="rule-title" in:sheetIn out:sheetOut>
+      {#if rule}
+        <div class="head">
+          <AppIcon category={rule.category} src={rule.icon} kind={rule.kind} name={rule.name} />
+          <div class="titles">
+            <h3 id="rule-title">{rule.name}</h3>
+            <p>{rule.kind === 'site' ? 'Site' : 'Logiciel'} · choisis quand le mettre en pause</p>
+          </div>
+        </div>
+      {:else}
+        <h3 id="rule-title">Nouveau blocage</h3>
+        <p class="lead">Quoi mettre en pause ?</p>
+        <div class="tabs" role="tablist">
+          <button role="tab" aria-selected={tab === 'site'} class:on={tab === 'site'} onclick={() => chooseTab('site')}>Sites</button>
+          <button role="tab" aria-selected={tab === 'app'} class:on={tab === 'app'} onclick={() => chooseTab('app')}>Logiciels</button>
+        </div>
+        <input
+          class="search"
+          type="text"
+          bind:value={query}
+          placeholder={tab === 'site' ? 'instagram.com' : 'Discord'}
+          aria-label={tab === 'site' ? 'Chercher ou taper un site' : 'Chercher un logiciel'}
+        />
+        <ul class="candidates">
+          {#if typedIsNew}
+            <li>
+              <button class="candidate" class:on={pickedDomain === typedDomain} onclick={pickTyped}>
+                <div class="plus"><Icon name="shield" size={18} /></div>
+                <span class="name">Bloquer {typedDomain}</span>
+                <span class="meta">nouveau site</span>
+              </button>
+            </li>
+          {/if}
+          {#each shown as candidate (candidate.id)}
+            <li>
+              <button class="candidate" class:on={pickedId === candidate.id} onclick={() => pick(candidate)}>
+                <AppIcon category={candidate.category} src={candidate.icon} kind={candidate.kind} name={candidate.name} />
+                <span class="name">{candidate.name}</span>
+                <span class="meta">
+                  {candidate.hasRule ? 'déjà bloqué' : candidate.minutes >= 1 ? `${formatMinutes(candidate.minutes)} en 30 j` : ''}
+                </span>
+              </button>
+            </li>
+          {:else}
+            {#if !typedIsNew}
+              <li class="none">
+                {tab === 'site'
+                  ? 'Aucun site trouvé. Tape son adresse, par exemple instagram.com.'
+                  : 'Aucun logiciel trouvé. Utilise-le une fois : il apparaîtra ici.'}
+              </li>
+            {/if}
+          {/each}
+        </ul>
+        <p class="lead">Quand ?</p>
+      {/if}
+
+      <div class="modes">
+        {#each MODES as option (option.value)}
+          <button class="mode" class:on={mode === option.value} onclick={() => chooseMode(option.value)}>
+            <span class="label">{option.label}</span>
+            <span class="hint">{option.hint}</span>
+          </button>
+        {/each}
+      </div>
+
+      {#if mode === 'schedule'}
+        <div class="times">
+          <label>
+            <span>De</span>
+            <select bind:value={startMin}>
+              {#each TIMES as time (time)}<option value={time}>{formatTimeOfDay(time)}</option>{/each}
+            </select>
+          </label>
+          <span class="arrow" aria-hidden="true">→</span>
+          <label>
+            <span>À</span>
+            <select bind:value={endMin}>
+              {#each TIMES as time (time)}<option value={time}>{formatTimeOfDay(time)}</option>{/each}
+            </select>
+          </label>
+        </div>
+        {#if endMin < startMin}
+          <p class="note">La pause continue après minuit, jusqu'au lendemain {formatTimeOfDay(endMin)}.</p>
+        {/if}
+      {:else if mode === 'quota'}
+        <div class="quotas">
+          {#each QUOTAS as minutes (minutes)}
+            <button class="quota" class:on={quotaMin === minutes} onclick={() => { quotaMin = minutes; play('tap'); }}>
+              {formatMinutes(minutes)}
+            </button>
+          {/each}
+        </div>
+        <p class="note">Une fois ce temps utilisé dans la journée, la pause dure jusqu'à minuit.</p>
+      {/if}
+
+      {#if mode !== 'always'}
+        <div class="days" role="group" aria-label="Jours">
+          {#each DAY_LETTERS as letter, i (i)}
+            <button class="day" class:on={(days & (1 << i)) !== 0} aria-pressed={(days & (1 << i)) !== 0} aria-label={DAY_NAMES[i]} onclick={() => toggleDay(i)}>
+              {letter}
+            </button>
+          {/each}
+        </div>
+      {/if}
+
+      {#if error}<p class="error" role="alert">{error}</p>{/if}
+
+      <div class="actions">
+        {#if rule}
+          <button class="delete" onclick={() => rule && ondelete(rule)}>Supprimer</button>
+        {/if}
+        <button class="ghost" onclick={onclose}>Annuler</button>
+        <button class="go" onclick={save}>{saving ? 'Enregistrement…' : 'Enregistrer'}</button>
+      </div>
+    </div>
+  </div>
+{/if}
+
+<style>
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    background: var(--scrim);
+  }
+  .sheet {
+    width: min(500px, 100%);
+    max-height: calc(100vh - 48px);
+    overflow-y: auto;
+    padding: 24px;
+    border-radius: var(--r-sheet);
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 18px;
+  }
+  .titles {
+    min-width: 0;
+  }
+  h3 {
+    margin: 0;
+    overflow: hidden;
+    font-size: var(--fs-sheet);
+    font-weight: 600;
+    letter-spacing: -0.3px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .titles p {
+    margin: 2px 0 0;
+    font-size: var(--fs-label);
+    color: var(--fg-2);
+  }
+  .lead {
+    margin: 18px 0 10px;
+    font-size: var(--fs-label);
+    font-weight: 500;
+    color: var(--fg-2);
+  }
+  .tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    padding: 4px;
+    border-radius: var(--r-pill);
+    background: var(--fill-1);
+  }
+  .tabs button {
+    height: 34px;
+    border-radius: var(--r-pill);
+    font-weight: 500;
+    color: var(--fg-2);
+    transition:
+      background var(--dur-fast),
+      color var(--dur-fast);
+  }
+  .tabs button.on {
+    background: var(--fill-3);
+    color: var(--fg);
+    box-shadow: var(--shadow-thumb);
+  }
+  .search {
+    width: 100%;
+    height: 42px;
+    margin-top: 10px;
+    padding: 0 16px;
+    border: 0;
+    border-radius: var(--r-tile);
+    background: var(--fill-1);
+    box-shadow: inset 0 0 0 0.5px var(--line);
+    color: var(--fg);
+    font: inherit;
+    user-select: text;
+  }
+  .search::placeholder {
+    color: var(--fg-3);
+  }
+  .search:focus {
+    outline: none;
+    box-shadow: inset 0 0 0 1.5px var(--blue);
+  }
+  .candidates {
+    max-height: 220px;
+    margin: 8px 0 0;
+    padding: 0;
+    overflow-y: auto;
+    list-style: none;
+  }
+  .candidate {
+    display: grid;
+    grid-template-columns: 40px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    padding: 6px 8px;
+    border-radius: 14px;
+    text-align: left;
+    transition:
+      background var(--dur-fast),
+      box-shadow var(--dur-fast);
+  }
+  .candidate:hover {
+    background: var(--fill-1);
+  }
+  .candidate.on {
+    background: var(--blue-soft);
+    box-shadow: inset 0 0 0 1.5px var(--blue);
+  }
+  .name {
+    overflow: hidden;
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .meta {
+    font-size: var(--fs-caption);
+    color: var(--fg-3);
+  }
+  .plus {
+    width: 40px;
+    height: 40px;
+    display: grid;
+    place-items: center;
+    border-radius: var(--r-icon);
+    background: var(--fill-2);
+  }
+  .none {
+    padding: 12px 8px;
+    font-size: var(--fs-label);
+    color: var(--fg-2);
+  }
+  .modes {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .mode {
+    display: grid;
+    gap: 2px;
+    padding: 12px 14px;
+    border-radius: var(--r-tile);
+    background: var(--fill-1);
+    box-shadow: inset 0 0 0 0.5px var(--line);
+    text-align: left;
+    transition:
+      transform 0.35s var(--spring),
+      background var(--dur-fast),
+      box-shadow var(--dur-fast);
+  }
+  .mode:active,
+  .quota:active,
+  .day:active {
+    transform: scale(0.94);
+  }
+  .mode.on,
+  .quota.on {
+    background: var(--blue-soft);
+    box-shadow: inset 0 0 0 1.5px var(--blue);
+  }
+  .label {
+    font-weight: 600;
+  }
+  .hint {
+    font-size: var(--fs-caption);
+    color: var(--fg-2);
+  }
+  .times {
+    display: flex;
+    align-items: end;
+    gap: 12px;
+    margin-top: 14px;
+  }
+  .times label {
+    flex: 1;
+    display: grid;
+    gap: 6px;
+    font-size: var(--fs-caption);
+    color: var(--fg-2);
+  }
+  select {
+    height: 42px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: var(--r-tile);
+    background: var(--fill-2);
+    box-shadow: inset 0 0 0 0.5px var(--line);
+    color: var(--fg);
+    font: inherit;
+    font-weight: 600;
+  }
+  select:focus-visible {
+    outline: 2px solid var(--blue);
+  }
+  .arrow {
+    padding-bottom: 10px;
+    color: var(--fg-3);
+  }
+  .quotas {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 6px;
+    margin-top: 14px;
+  }
+  .quota {
+    height: 42px;
+    border-radius: var(--r-tile);
+    background: var(--fill-1);
+    box-shadow: inset 0 0 0 0.5px var(--line);
+    font-size: var(--fs-label);
+    font-weight: 600;
+    transition:
+      transform 0.35s var(--spring),
+      background var(--dur-fast),
+      box-shadow var(--dur-fast);
+  }
+  .note {
+    margin: 10px 0 0;
+    font-size: var(--fs-caption);
+    color: var(--fg-3);
+  }
+  .days {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 6px;
+    margin-top: 14px;
+  }
+  .day {
+    height: 38px;
+    border-radius: 50%;
+    aspect-ratio: 1;
+    justify-self: center;
+    background: var(--fill-1);
+    box-shadow: inset 0 0 0 0.5px var(--line);
+    font-weight: 600;
+    color: var(--fg-2);
+    transition:
+      transform 0.35s var(--spring),
+      background var(--dur-fast),
+      color var(--dur-fast);
+  }
+  .day.on {
+    background: var(--blue);
+    color: var(--on-accent);
+  }
+  .error {
+    margin: 14px 0 0;
+    font-size: var(--fs-label);
+    color: var(--red);
+  }
+  .actions {
+    display: flex;
+    gap: 10px;
+    margin-top: 22px;
+  }
+  .actions button {
+    flex: 1;
+    height: 48px;
+    border-radius: var(--r-pill);
+    font-weight: 600;
+    transition: transform 0.35s var(--spring);
+  }
+  .actions button:active {
+    transform: scale(0.95);
+  }
+  .ghost {
+    background: var(--fill-2);
+    box-shadow: inset 0 1px 0 var(--glass-highlight);
+  }
+  .go {
+    background: var(--blue);
+    color: var(--on-accent);
+    box-shadow: inset 0 1px 0 var(--glass-rim-strong);
+  }
+  .delete {
+    flex: 0 0 auto !important;
+    padding: 0 16px;
+    color: var(--red);
+  }
+</style>

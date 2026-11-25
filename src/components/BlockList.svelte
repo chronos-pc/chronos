@@ -2,41 +2,54 @@
   import AppIcon from './AppIcon.svelte';
   import Switch from './Switch.svelte';
   import { spotlight } from '../lib/actions';
-  import { BLOCK_RULES, type BlockRule } from '../lib/mock';
-  import { play } from '../lib/sound';
-  import { showToast } from '../lib/toast.svelte';
+  import { ruleStatus } from '../lib/format';
+  import type { BlockRule } from '../lib/types';
 
-  // Local copy: these switches are a demo until blocking exists (roadmap step 4).
-  const rules = $state<BlockRule[]>(BLOCK_RULES.map((rule) => ({ ...rule })));
+  /** The first rules of the block list, on the dashboard. */
+  let {
+    rules,
+    onopen,
+    ontoggle,
+  }: { rules: BlockRule[]; onopen: () => void; ontoggle: (rule: BlockRule) => void } = $props();
 
-  function toggle(rule: BlockRule) {
-    rule.enabled = !rule.enabled;
-    play(rule.enabled ? 'on' : 'off');
-    showToast(
-      rule.enabled ? `${rule.name} est en pause` : `${rule.name} est débloqué`,
-      rule.enabled ? 'lock' : 'unlock',
-      rule.enabled ? 'var(--green)' : 'var(--fg-2)',
-    );
-  }
+  const SHOWN = 4;
 </script>
 
 <section class="card glass spot" use:spotlight>
-  <h2 class="card-title">Blocages <span class="hint">aperçu · arrive à l'étape 4</span></h2>
-  <ul>
-    {#each rules as rule (rule.id)}
-      <li>
-        <AppIcon icon={rule.icon} category={rule.category} />
-        <div class="middle">
-          <div class="name">{rule.name}</div>
-          <div class="rule">{rule.rule}</div>
-        </div>
-        <Switch checked={rule.enabled} label={`Bloquer ${rule.name}`} onchange={() => toggle(rule)} />
-      </li>
-    {/each}
-  </ul>
+  <h2 class="card-title">
+    Blocages
+    <button class="link" onclick={onopen}>{rules.length > 0 ? 'Tout voir' : 'Ajouter'}</button>
+  </h2>
+  {#if rules.length === 0}
+    <p class="empty">Rien n'est en pause. Choisis des sites ou des logiciels à mettre en pause quand tu veux te concentrer.</p>
+  {:else}
+    <ul>
+      {#each rules.slice(0, SHOWN) as rule (rule.id)}
+        <li>
+          <AppIcon category={rule.category} src={rule.icon} kind={rule.kind} name={rule.name} />
+          <div class="middle">
+            <div class="name">{rule.name}</div>
+            <div class="rule" class:on={rule.active}>{ruleStatus(rule)}</div>
+          </div>
+          <Switch checked={rule.enabled} label={`Activer le blocage de ${rule.name}`} onchange={() => ontoggle(rule)} />
+        </li>
+      {/each}
+    </ul>
+    {#if rules.length > SHOWN}
+      <button class="more" onclick={onopen}>+ {rules.length - SHOWN} autre{rules.length - SHOWN > 1 ? 's' : ''}</button>
+    {/if}
+  {/if}
 </section>
 
 <style>
+  .link {
+    font-weight: 500;
+    color: var(--blue);
+  }
+  .link:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
   ul {
     margin: 0;
     padding: 0;
@@ -53,6 +66,9 @@
   li:last-child {
     border-bottom: 0;
   }
+  .middle {
+    min-width: 0;
+  }
   .name {
     overflow: hidden;
     font-weight: 500;
@@ -61,7 +77,26 @@
   }
   .rule {
     margin-top: 1px;
+    overflow: hidden;
     font-size: var(--fs-caption);
     color: var(--fg-3);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .rule.on {
+    color: var(--cat-social);
+  }
+  .empty {
+    margin: 4px 0;
+    line-height: 1.5;
+    color: var(--fg-2);
+  }
+  .more {
+    margin-top: 6px;
+    font-size: var(--fs-label);
+    color: var(--fg-2);
+  }
+  .more:hover {
+    color: var(--fg);
   }
 </style>

@@ -18,6 +18,7 @@ export const ICONS = {
   lock: '<rect x="5" y="10.5" width="14" height="10" rx="3"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>',
   unlock: '<rect x="5" y="10.5" width="14" height="10" rx="3"/><path d="M8 10.5V8a4 4 0 0 1 7.6-1.7"/>',
   window: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 9.5h18"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
   minimize: '<path d="M5 12h14"/>',
   maximize: '<rect x="5" y="5" width="14" height="14" rx="2.5"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',

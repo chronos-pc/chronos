@@ -4,7 +4,12 @@
   import { play } from '../lib/sound';
   import { sheetIn, sheetOut } from '../lib/transitions';
 
-  let { open = $bindable(false), onstart }: { open?: boolean; onstart: (minutes: number) => void } = $props();
+  /** `count`: how many apps and websites the block list holds. */
+  let {
+    open = $bindable(false),
+    count,
+    onstart,
+  }: { open?: boolean; count: number; onstart: (minutes: number) => void } = $props();
 
   const CHOICES = [25, 60, 120];
   let minutes = $state(60);
@@ -42,7 +47,17 @@
   >
     <div class="sheet glass" role="dialog" aria-modal="true" aria-labelledby="focus-title" in:sheetIn out:sheetOut>
       <h3 id="focus-title">Lancer une session Focus</h3>
-      <p>Les sites de ta liste de blocage seront mis en pause pendant la durée choisie.</p>
+      {#if count > 0}
+        <p>
+          Les {count} site{count > 1 ? 's et logiciels' : ' ou logiciel'} de ta liste de blocage seront en pause
+          pendant la durée choisie, même ceux que tu as désactivés.
+        </p>
+      {:else}
+        <p>
+          Ta liste de blocage est vide : ajoute d'abord des sites ou des logiciels dans la page Blocages,
+          sinon le Focus n'aura rien à mettre en pause.
+        </p>
+      {/if}
       <div class="choices">
         {#each CHOICES as value (value)}
           <button class="choice" class:on={value === minutes} onclick={() => choose(value)}>

@@ -22,8 +22,15 @@ Personal notes about the maintainer's machine live in `CLAUDE.local.md` (not ver
 - `db.rs`: SQLite (rusqlite, bundled) at `%APPDATA%\<identifier>\usage.db`. Tables `apps` (path, kind app|site, exe, name, category, PNG icon), `sessions` (app_id, started, ended in unix seconds), `browser_tabs`, `settings`. Schema version 2 (`PRAGMA user_version`); migrations run in an IMMEDIATE transaction because the app and the bridge can open the database together. No window titles or page addresses, ever.
 - `stats.rs`: periods in local time (day from midnight, week from Monday, month), rhythm buckets, top 5 with icons as data URLs, comparison with the same stretch of the previous period, weekly heatmap 7×24; `usage(period)` lists every app and site. Unit tests: `cargo test` in `src-tauri`.
 - `categories.rs`: first guess by executable name or by domain (subdomains included). The user changes it from the dashboard or the history page; a change recolors the whole history.
-- Commands: `get_dashboard(period)`, `get_usage(period)`, `set_category(id, category)`, `get_status`, `get_autostart`, `set_autostart` (refused in debug builds). The UI polls the dashboard every 15 s and the status every 3 s (`src/lib/api.ts`; example data from `mock.ts` in a plain browser).
+- Commands: `get_dashboard(period)`, `get_usage(period)`, `set_category(id, category)`, `get_blocking`, `get_block_candidates`, `save_block_rule(rule)`, `delete_block_rule(id)`, `set_block_rule_enabled(id, enabled)`, `snooze_block_rule(id, minutes)`, `start_focus(minutes)`, `stop_focus`, `get_status`, `get_autostart`, `set_autostart` (refused in debug builds). Event `app-blocked` when a paused program was closed. The UI polls the dashboard every 15 s and the status every 3 s (`src/lib/api.ts`; example data from `mock.ts` in a plain browser).
 - Start with Windows: enabled once on the first run of the installed app (`autostart_initialized` setting), launched with `--minimized` so it stays in the tray. Single-instance plugin: a second launch shows the running window.
+
+## How blocking works
+- `block_rules` (schema v3): one rule per app or website (`app_id`), mode `always` | `schedule` (start/end minutes, `end < start` spans midnight and belongs to the evening it starts) | `quota` (minutes per day), `days` bitmask (Monday = 1 … Sunday = 64), `enabled`, `snooze_until`. Focus = setting `focus_until`.
+- `blocking.rs` decides what is paused now (`evaluate` is pure and unit-tested): snooze wins, then Focus (pauses every rule's target, even disabled ones), then the rule's mode. Reasons are French sentences shown as is. Windows programs (`c:\windows\…`) and this app are protected.
+- `enforcer.rs` (thread, every 2 s): paused apps get WM_CLOSE on their windows, then `TerminateProcess` after 5 s; the main window shows and the UI receives `app-blocked` (at most once a minute per rule).
+- Websites: the bridge pushes `{type: "blocked", sites}` to the extension whenever the list changes (checked every 2 s, immediately after a snooze); the extension swaps paused tabs for `blocked.html` and gives the page back when the pause is lifted.
+- "Facile" by design: "Débloquer 5 min" everywhere, every rule has a switch, no anti-bypass.
 
 ## Development builds
 - `npm run dev:app` runs the app with `src-tauri/tauri.dev.conf.json`: identifier `com.tempsecran.desktop.dev`, so it has its own data folder and single-instance lock and runs next to the installed app.
@@ -62,5 +69,5 @@ Personal notes about the maintainer's machine live in `CLAUDE.local.md` (not ver
 1. Skeleton: UI from the prototype with example data, tray icon, close to tray. Done.
 2. App tracking: foreground window every second, idle detection, SQLite, real data in the dashboard. Done.
 3. Firefox extension: time per website, category editing, history page. Done.
-4. Blocking: sites (pause page), apps (closed on launch), schedules, quotas, Focus mode.
+4. Blocking: sites (pause page), apps (closed on launch), schedules, quotas, Focus mode. Done.
 5. Installer, GitHub page, code signing (SignPath for open source), extension signing, then Chrome and Edge, then a final polish pass.

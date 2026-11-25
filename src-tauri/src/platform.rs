@@ -20,7 +20,11 @@ mod imp {
     use super::ForegroundApp;
     use std::ffi::c_void;
     use std::mem::size_of;
-    use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
+    use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
     use windows::Win32::Graphics::Gdi::{
         BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits,
         GetObjectW, HBITMAP, ReleaseDC,
@@ -33,15 +37,16 @@ mod imp {
     };
     use windows::Win32::System::SystemInformation::GetTickCount;
     use windows::Win32::System::Threading::{
-        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-        QueryFullProcessImageNameW,
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+        QueryFullProcessImageNameW, TerminateProcess,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
     use windows::Win32::UI::Shell::SHDefExtractIconW;
     use windows::Win32::UI::WindowsAndMessaging::{
-        DestroyIcon, EnumChildWindows, GetForegroundWindow, GetIconInfo, GetWindowThreadProcessId,
-        HICON, ICONINFO, IsWindowVisible, SPI_GETSCREENSAVERRUNNING,
-        SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+        DestroyIcon, EnumChildWindows, EnumWindows, GetForegroundWindow, GetIconInfo,
+        GetWindowThreadProcessId, HICON, ICONINFO, IsWindowVisible, PostMessageW,
+        SPI_GETSCREENSAVERRUNNING, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+        WM_CLOSE,
     };
     use windows::core::{BOOL, PCWSTR, PWSTR};
 
@@ -76,7 +81,60 @@ mod imp {
         (pid != 0).then_some(pid)
     }
 
-    fn process_path(pid: u32) -> Option<String> {
+    /// Running processes: process id and executable file name.
+    pub fn processes() -> Vec<(u32, String)> {
+        let mut list = Vec::new();
+        unsafe {
+            let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+                return list;
+            };
+            let mut entry = PROCESSENTRY32W {
+                dwSize: size_of::<PROCESSENTRY32W>() as u32,
+                ..Default::default()
+            };
+            let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
+            while more {
+                let name = &entry.szExeFile;
+                let len = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+                list.push((entry.th32ProcessID, String::from_utf16_lossy(&name[..len])));
+                more = Process32NextW(snapshot, &mut entry).is_ok();
+            }
+            let _ = CloseHandle(snapshot);
+        }
+        list
+    }
+
+    /// Asks every visible window of a process to close, like clicking its close button.
+    pub fn close_windows(pid: u32) {
+        unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let target = lparam.0 as u32;
+            let mut pid = 0u32;
+            unsafe {
+                GetWindowThreadProcessId(hwnd, Some(&mut pid));
+                if pid == target && IsWindowVisible(hwnd).as_bool() {
+                    let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+                }
+            }
+            BOOL(1) // keep going: a process can have several windows
+        }
+        unsafe {
+            let _ = EnumWindows(Some(visit), LPARAM(pid as isize));
+        }
+    }
+
+    /// Stops a process for good. Returns false if Windows refused.
+    pub fn terminate(pid: u32) -> bool {
+        unsafe {
+            let Ok(handle) = OpenProcess(PROCESS_TERMINATE, false, pid) else {
+                return false;
+            };
+            let done = TerminateProcess(handle, 1).is_ok();
+            let _ = CloseHandle(handle);
+            done
+        }
+    }
+
+    pub fn process_path(pid: u32) -> Option<String> {
         unsafe {
             let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
             let mut buffer = [0u16; 1024];
@@ -349,5 +407,15 @@ mod imp {
     }
     pub fn icon_png(_path: &str, _size: u32) -> Option<Vec<u8>> {
         None
+    }
+    pub fn processes() -> Vec<(u32, String)> {
+        Vec::new()
+    }
+    pub fn process_path(_pid: u32) -> Option<String> {
+        None
+    }
+    pub fn close_windows(_pid: u32) {}
+    pub fn terminate(_pid: u32) -> bool {
+        false
     }
 }

@@ -10,10 +10,31 @@ pub const APP: &str = "app";
 pub const SITE: &str = "site";
 
 pub struct App {
+    /// Lowercase executable path, or `site:<domain>`.
+    pub path: String,
     pub name: String,
     /// "app" or "site"
     pub kind: String,
     pub category: String,
+}
+
+/// A block rule on one app or website (see `blocking.rs` for what the modes mean).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rule {
+    pub id: i64,
+    pub app_id: i64,
+    /// "always", "schedule" or "quota"
+    pub mode: String,
+    /// Schedule, in minutes after midnight. `end < start` spans midnight.
+    pub start_min: i64,
+    pub end_min: i64,
+    /// Days the rule applies: Monday = 1, Tuesday = 2, … Sunday = 64.
+    pub days: i64,
+    /// Quota: minutes allowed per day.
+    pub quota_min: i64,
+    pub enabled: bool,
+    /// The user lifted the block until then (unix seconds).
+    pub snooze_until: i64,
 }
 
 /// A continuous stretch of use of one app, in unix seconds (`end` excluded).
@@ -35,7 +56,7 @@ pub struct BrowserTab {
     pub updated: i64,
 }
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 const SCHEMA_V1: &str = "
     CREATE TABLE IF NOT EXISTS apps (
@@ -67,6 +88,19 @@ const SCHEMA_V2: &str = "
         updated INTEGER NOT NULL
     );";
 
+const SCHEMA_V3: &str = "
+    CREATE TABLE IF NOT EXISTS block_rules (
+        id           INTEGER PRIMARY KEY,
+        app_id       INTEGER NOT NULL UNIQUE REFERENCES apps(id),
+        mode         TEXT NOT NULL,                 -- always | schedule | quota
+        start_min    INTEGER NOT NULL DEFAULT 0,    -- schedule start, minutes after midnight
+        end_min      INTEGER NOT NULL DEFAULT 0,    -- schedule end (excluded), may be past midnight
+        days         INTEGER NOT NULL DEFAULT 127,  -- Monday = 1 … Sunday = 64
+        quota_min    INTEGER NOT NULL DEFAULT 0,    -- quota: minutes allowed per day
+        enabled      INTEGER NOT NULL DEFAULT 1,
+        snooze_until INTEGER NOT NULL DEFAULT 0     -- block lifted by the user until then
+    );";
+
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     let mut conn = Connection::open(path)?;
     conn.busy_timeout(Duration::from_secs(5))?;
@@ -88,6 +122,9 @@ fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     if version < 2 {
         tx.execute_batch(SCHEMA_V2)?;
         clean_app_names(&tx)?;
+    }
+    if version < 3 {
+        tx.execute_batch(SCHEMA_V3)?;
     }
     if version < SCHEMA_VERSION {
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -140,18 +177,128 @@ pub fn insert_app(conn: &Connection, app: &NewApp) -> rusqlite::Result<i64> {
 }
 
 pub fn apps(conn: &Connection) -> rusqlite::Result<HashMap<i64, App>> {
-    let mut statement = conn.prepare_cached("SELECT id, name, kind, category FROM apps")?;
+    let mut statement = conn.prepare_cached("SELECT id, path, name, kind, category FROM apps")?;
     let rows = statement.query_map([], |row| {
         Ok((
             row.get::<_, i64>(0)?,
             App {
-                name: row.get(1)?,
-                kind: row.get(2)?,
-                category: row.get(3)?,
+                path: row.get(1)?,
+                name: row.get(2)?,
+                kind: row.get(3)?,
+                category: row.get(4)?,
             },
         ))
     })?;
     rows.collect()
+}
+
+/// The `apps` row of a website, created if it was never visited.
+pub fn ensure_site(conn: &Connection, domain: &str, category: &'static str) -> rusqlite::Result<i64> {
+    let path = format!("site:{domain}");
+    if let Some((id, _)) = find_app(conn, &path)? {
+        return Ok(id);
+    }
+    insert_app(
+        conn,
+        &NewApp {
+            path,
+            kind: SITE,
+            exe: String::new(),
+            name: domain.to_string(),
+            category,
+            icon: None,
+        },
+    )
+}
+
+pub fn rules(conn: &Connection) -> rusqlite::Result<Vec<Rule>> {
+    let mut statement = conn.prepare_cached(
+        "SELECT id, app_id, mode, start_min, end_min, days, quota_min, enabled, snooze_until
+         FROM block_rules ORDER BY id",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok(Rule {
+            id: row.get(0)?,
+            app_id: row.get(1)?,
+            mode: row.get(2)?,
+            start_min: row.get(3)?,
+            end_min: row.get(4)?,
+            days: row.get(5)?,
+            quota_min: row.get(6)?,
+            enabled: row.get(7)?,
+            snooze_until: row.get(8)?,
+        })
+    })?;
+    rows.collect()
+}
+
+/// Creates the rule of an app or website, or replaces its settings. Returns its id.
+pub fn save_rule(conn: &Connection, rule: &Rule) -> rusqlite::Result<i64> {
+    conn.execute(
+        "INSERT INTO block_rules (app_id, mode, start_min, end_min, days, quota_min, enabled)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT(app_id) DO UPDATE SET
+             mode = excluded.mode, start_min = excluded.start_min, end_min = excluded.end_min,
+             days = excluded.days, quota_min = excluded.quota_min, enabled = excluded.enabled,
+             snooze_until = 0",
+        params![
+            rule.app_id,
+            rule.mode,
+            rule.start_min,
+            rule.end_min,
+            rule.days,
+            rule.quota_min,
+            rule.enabled
+        ],
+    )?;
+    conn.query_row(
+        "SELECT id FROM block_rules WHERE app_id = ?1",
+        [rule.app_id],
+        |row| row.get(0),
+    )
+}
+
+pub fn delete_rule(conn: &Connection, id: i64) -> rusqlite::Result<bool> {
+    Ok(conn.execute("DELETE FROM block_rules WHERE id = ?1", [id])? > 0)
+}
+
+pub fn set_rule_enabled(conn: &Connection, id: i64, enabled: bool) -> rusqlite::Result<bool> {
+    let changed = conn.execute(
+        "UPDATE block_rules SET enabled = ?2, snooze_until = 0 WHERE id = ?1",
+        params![id, enabled],
+    )?;
+    Ok(changed > 0)
+}
+
+pub fn snooze_rule(conn: &Connection, id: i64, until: i64) -> rusqlite::Result<bool> {
+    let changed = conn.execute(
+        "UPDATE block_rules SET snooze_until = ?2 WHERE id = ?1",
+        params![id, until],
+    )?;
+    Ok(changed > 0)
+}
+
+/// Lifts the block of a website for a while (asked from the extension's pause page).
+pub fn snooze_site(conn: &Connection, domain: &str, until: i64) -> rusqlite::Result<bool> {
+    let changed = conn.execute(
+        "UPDATE block_rules SET snooze_until = ?2
+         WHERE app_id = (SELECT id FROM apps WHERE path = ?1)",
+        params![format!("site:{domain}"), until],
+    )?;
+    Ok(changed > 0)
+}
+
+const FOCUS_KEY: &str = "focus_until";
+
+/// End of the Focus session in unix seconds (0: none).
+pub fn focus_until(conn: &Connection) -> rusqlite::Result<i64> {
+    Ok(setting(conn, FOCUS_KEY)?
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0))
+}
+
+pub fn set_focus_until(conn: &Connection, until: i64) -> rusqlite::Result<()> {
+    set_setting(conn, FOCUS_KEY, &until.to_string())
 }
 
 pub fn app_icon(conn: &Connection, id: i64) -> rusqlite::Result<Option<Vec<u8>>> {
@@ -300,6 +447,38 @@ mod tests {
         .unwrap();
         clean_app_names(&conn).unwrap();
         assert_eq!(apps(&conn).unwrap()[&id].name, "Spotify");
+    }
+
+    #[test]
+    fn rules_are_saved_once_per_target_and_snoozed_by_domain() {
+        let conn = memory_db();
+        let site = ensure_site(&conn, "tiktok.com", "social").unwrap();
+        assert_eq!(ensure_site(&conn, "tiktok.com", "social").unwrap(), site);
+        let mut rule = Rule {
+            id: 0,
+            app_id: site,
+            mode: "always".into(),
+            start_min: 0,
+            end_min: 0,
+            days: 127,
+            quota_min: 0,
+            enabled: true,
+            snooze_until: 0,
+        };
+        let id = save_rule(&conn, &rule).unwrap();
+        rule.mode = "quota".into();
+        rule.quota_min = 30;
+        // Same target: the rule is updated, not duplicated.
+        assert_eq!(save_rule(&conn, &rule).unwrap(), id);
+        assert!(snooze_site(&conn, "tiktok.com", 1000).unwrap());
+        let saved = &rules(&conn).unwrap()[0];
+        assert_eq!((saved.mode.as_str(), saved.quota_min, saved.snooze_until), ("quota", 30, 1000));
+        assert!(set_rule_enabled(&conn, id, false).unwrap());
+        assert!(!rules(&conn).unwrap()[0].enabled);
+        assert!(delete_rule(&conn, id).unwrap());
+        assert!(rules(&conn).unwrap().is_empty());
+        set_focus_until(&conn, 42).unwrap();
+        assert_eq!(focus_until(&conn).unwrap(), 42);
     }
 
     #[test]

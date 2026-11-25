@@ -1,27 +1,132 @@
 /*
- * Example data for the browser preview (npm run dev), where there is no tracker,
- * and the demo block rules until blocking exists (roadmap step 4).
- * Fixed seed: the screens look the same on every reload.
+ * Example data for the browser preview (npm run dev), where there is no tracker
+ * and nothing to block. Fixed seed: the screens look the same on every reload.
  */
 import { CATEGORY_ORDER, type CategoryId } from './categories';
-import type { IconName } from './icons';
-import type { Bucket, Dashboard, Period, TopApp, Usage } from './types';
+import type {
+  BlockCandidate,
+  BlockingOverview,
+  BlockRule,
+  Bucket,
+  Dashboard,
+  Period,
+  RuleInput,
+  TopApp,
+  Usage,
+} from './types';
 
-export interface BlockRule {
-  id: string;
-  name: string;
-  icon: IconName;
-  category: CategoryId;
-  rule: string;
-  enabled: boolean;
+/* ---------- Blocking (preview: a simplified copy of src-tauri/src/blocking.rs) ---------- */
+
+const CANDIDATES: BlockCandidate[] = [
+  { id: 101, name: 'youtube.com', kind: 'site', category: 'video', icon: null, minutes: 415, hasRule: false },
+  { id: 102, name: 'tiktok.com', kind: 'site', category: 'social', icon: null, minutes: 302, hasRule: false },
+  { id: 103, name: 'Discord', kind: 'app', category: 'social', icon: null, minutes: 150, hasRule: false },
+  { id: 104, name: 'instagram.com', kind: 'site', category: 'social', icon: null, minutes: 96, hasRule: false },
+  { id: 105, name: 'Steam', kind: 'app', category: 'other', icon: null, minutes: 64, hasRule: false },
+  { id: 106, name: 'Firefox', kind: 'app', category: 'other', icon: null, minutes: 58, hasRule: false },
+  { id: 107, name: 'Visual Studio Code', kind: 'app', category: 'work', icon: null, minutes: 380, hasRule: false },
+];
+
+type StoredRule = Pick<BlockRule, 'id' | 'appId' | 'mode' | 'startMin' | 'endMin' | 'days' | 'quotaMin' | 'enabled'> & {
+  snoozeUntil: number;
+};
+
+let rules: StoredRule[] = [
+  { id: 1, appId: 104, mode: 'always', startMin: 0, endMin: 0, days: 127, quotaMin: 0, enabled: true, snoozeUntil: 0 },
+  { id: 2, appId: 102, mode: 'schedule', startMin: 9 * 60, endMin: 18 * 60, days: 31, quotaMin: 0, enabled: true, snoozeUntil: 0 },
+  { id: 3, appId: 103, mode: 'quota', startMin: 0, endMin: 0, days: 127, quotaMin: 30, enabled: true, snoozeUntil: 0 },
+  { id: 4, appId: 105, mode: 'schedule', startMin: 21 * 60, endMin: 7 * 60, days: 127, quotaMin: 0, enabled: false, snoozeUntil: 0 },
+];
+let nextId = 5;
+let focusUntil = 0;
+const USED_TODAY: Record<number, number> = { 103: 12, 102: 48, 104: 0, 105: 0 };
+
+const nowSec = () => Math.floor(Date.now() / 1000);
+function clockOf(minute: number): string {
+  const m = ((minute % 1440) + 1440) % 1440;
+  return m % 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` : `${Math.floor(m / 60)} h`;
 }
 
-export const BLOCK_RULES: BlockRule[] = [
-  { id: 'instagram', name: 'instagram.com', icon: 'cam', category: 'social', rule: 'Site · toute la journée', enabled: true },
-  { id: 'tiktok', name: 'tiktok.com', icon: 'note', category: 'social', rule: 'Site · 9 h → 18 h', enabled: true },
-  { id: 'discord', name: 'Discord', icon: 'chat', category: 'social', rule: 'Logiciel · 30 min par jour', enabled: false },
-  { id: 'steam', name: 'Steam', icon: 'game', category: 'other', rule: 'Logiciel · le soir seulement', enabled: false },
-];
+function view(rule: StoredRule): BlockRule {
+  const target = CANDIDATES.find((c) => c.id === rule.appId)!;
+  const now = new Date();
+  const minute = now.getHours() * 60 + now.getMinutes();
+  const todayBit = 1 << ((now.getDay() + 6) % 7);
+  let reason: string | null = null;
+  if (rule.snoozeUntil > nowSec()) reason = null;
+  else if (focusUntil > nowSec()) reason = `Mode Focus jusqu'à ${clockOf(Math.round((focusUntil - nowSec()) / 60) + minute)}`;
+  else if (rule.enabled && rule.mode === 'always') reason = 'En pause toute la journée';
+  else if (rule.enabled && rule.mode === 'quota' && (USED_TODAY[rule.appId] ?? 0) >= rule.quotaMin)
+    reason = `Quota de ${rule.quotaMin} min atteint pour aujourd'hui`;
+  else if (rule.enabled && rule.mode === 'schedule' && rule.days & todayBit) {
+    const inside =
+      rule.startMin < rule.endMin
+        ? minute >= rule.startMin && minute < rule.endMin
+        : minute >= rule.startMin || minute < rule.endMin;
+    if (inside) reason = `En pause jusqu'à ${clockOf(rule.endMin)}`;
+  }
+  return {
+    ...rule,
+    name: target.name,
+    kind: target.kind,
+    category: target.category,
+    icon: target.icon,
+    usedMinutes: USED_TODAY[rule.appId] ?? 0,
+    active: reason !== null,
+    reason,
+    until: null,
+    snoozedUntil: rule.snoozeUntil > nowSec() ? rule.snoozeUntil : null,
+  };
+}
+
+export const preview = {
+  overview(): BlockingOverview {
+    return { rules: rules.map(view), focusUntil: focusUntil > nowSec() ? focusUntil : null };
+  },
+  candidates(): BlockCandidate[] {
+    return CANDIDATES.map((c) => ({ ...c, hasRule: rules.some((r) => r.appId === c.id) }));
+  },
+  save(input: RuleInput): number {
+    let appId = input.appId;
+    if (input.domain) {
+      const domain = input.domain.trim().toLowerCase().replace(/^www\./, '');
+      let site = CANDIDATES.find((c) => c.name === domain);
+      if (!site) {
+        site = { id: 200 + CANDIDATES.length, name: domain, kind: 'site', category: 'other', icon: null, minutes: 0, hasRule: false };
+        CANDIDATES.push(site);
+      }
+      appId = site.id;
+    }
+    const existing = rules.find((r) => r.appId === appId);
+    const fields = { mode: input.mode, startMin: input.startMin, endMin: input.endMin, days: input.days, quotaMin: input.quotaMin };
+    if (existing) {
+      Object.assign(existing, fields, { enabled: true, snoozeUntil: 0 });
+      return existing.id;
+    }
+    rules.push({ id: nextId, appId: appId!, ...fields, enabled: true, snoozeUntil: 0 });
+    return nextId++;
+  },
+  remove(id: number): void {
+    rules = rules.filter((r) => r.id !== id);
+  },
+  setEnabled(id: number, enabled: boolean): void {
+    const rule = rules.find((r) => r.id === id);
+    if (rule) Object.assign(rule, { enabled, snoozeUntil: 0 });
+  },
+  snooze(id: number, minutes: number): void {
+    const rule = rules.find((r) => r.id === id);
+    if (rule) rule.snoozeUntil = nowSec() + minutes * 60;
+  },
+  startFocus(minutes: number): number {
+    focusUntil = nowSec() + minutes * 60;
+    return focusUntil;
+  },
+  stopFocus(): void {
+    focusUntil = 0;
+  },
+};
+
+/* ---------- Dashboard and history ---------- */
 
 let seed = 11;
 function random(): number {

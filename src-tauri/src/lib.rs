@@ -1,6 +1,8 @@
+mod blocking;
 mod bridge;
 mod categories;
 mod db;
+mod enforcer;
 mod platform;
 mod stats;
 mod tracker;
@@ -55,6 +57,71 @@ fn set_category(id: i64, category: String, state: State<'_, AppState>) -> Result
 }
 
 #[tauri::command]
+fn get_blocking(state: State<'_, AppState>) -> Result<blocking::Overview, String> {
+    let conn = database(&state)?;
+    blocking::overview(&conn).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn get_block_candidates(state: State<'_, AppState>) -> Result<Vec<blocking::Candidate>, String> {
+    let conn = database(&state)?;
+    blocking::candidates(&conn).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn save_block_rule(rule: blocking::RuleInput, state: State<'_, AppState>) -> Result<i64, String> {
+    let conn = database(&state)?;
+    blocking::save(&conn, rule)
+}
+
+#[tauri::command]
+fn delete_block_rule(id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    let conn = database(&state)?;
+    match db::delete_rule(&conn, id) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err("Blocage introuvable".into()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+#[tauri::command]
+fn set_block_rule_enabled(id: i64, enabled: bool, state: State<'_, AppState>) -> Result<(), String> {
+    let conn = database(&state)?;
+    match db::set_rule_enabled(&conn, id, enabled) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err("Blocage introuvable".into()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// "Débloquer N min": lifts one block for a while.
+#[tauri::command]
+fn snooze_block_rule(id: i64, minutes: i64, state: State<'_, AppState>) -> Result<(), String> {
+    let conn = database(&state)?;
+    let until = tracker::unix_now() + minutes.clamp(1, blocking::MAX_SNOOZE_MIN) * 60;
+    match db::snooze_rule(&conn, id, until) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err("Blocage introuvable".into()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Starts a Focus session; returns when it ends (unix seconds).
+#[tauri::command]
+fn start_focus(minutes: i64, state: State<'_, AppState>) -> Result<i64, String> {
+    let conn = database(&state)?;
+    let until = tracker::unix_now() + minutes.clamp(1, blocking::MAX_FOCUS_MIN) * 60;
+    db::set_focus_until(&conn, until).map_err(|error| error.to_string())?;
+    Ok(until)
+}
+
+#[tauri::command]
+fn stop_focus(state: State<'_, AppState>) -> Result<(), String> {
+    let conn = database(&state)?;
+    db::set_focus_until(&conn, 0).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn get_status(state: State<'_, AppState>) -> tracker::LiveStatus {
     state
         .status
@@ -78,8 +145,8 @@ fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
     result.map_err(|error| error.to_string())
 }
 
-/// Brings the main window back (from the tray, the taskbar or a second launch).
-fn show_main_window(app: &AppHandle) {
+/// Brings the main window back (from the tray, the taskbar, a second launch, a block notice).
+pub(crate) fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
@@ -190,6 +257,7 @@ pub fn run() {
 
             let status = Arc::new(Mutex::new(tracker::LiveStatus::starting()));
             tracker::spawn(db::open(&db_path)?, status.clone())?;
+            enforcer::spawn(db::open(&db_path)?, app.handle().clone())?;
             app.manage(AppState {
                 db: Mutex::new(conn),
                 status,
@@ -242,6 +310,14 @@ pub fn run() {
             get_dashboard,
             get_usage,
             set_category,
+            get_blocking,
+            get_block_candidates,
+            save_block_rule,
+            delete_block_rule,
+            set_block_rule_enabled,
+            snooze_block_rule,
+            start_focus,
+            stop_focus,
             get_status,
             get_autostart,
             set_autostart

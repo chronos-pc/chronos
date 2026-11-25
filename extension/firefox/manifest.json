@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
   "name": "Temps d'écran",
-  "version": "0.2.0",
-  "description": "Indique à l'appli Temps d'écran le site que tu regardes (son nom seulement), pour compter ton temps site par site.",
+  "version": "0.3.0",
+  "description": "Indique à l'appli Temps d'écran le site que tu regardes (son nom seulement) pour compter ton temps site par site, et met en pause les sites que tu as choisis.",
   "browser_specific_settings": {
     "gecko": {
       "id": "temps-ecran@tempsecran",

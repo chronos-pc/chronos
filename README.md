@@ -2,7 +2,7 @@
 
 Une application Windows open source pour voir où passe ton temps, logiciel par logiciel et site par site, et mettre en pause ce qui te distrait.
 
-> En développement. Déjà là : le suivi des logiciels, le temps par site dans Firefox et les catégories. À venir : les blocages.
+> En développement. Déjà là : le suivi des logiciels, le temps par site dans Firefox, les catégories et les blocages (toujours, par horaires, par quota, mode Focus). À venir : la publication.
 
 ## Ce qu'elle fera
 

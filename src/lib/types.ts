@@ -53,6 +53,73 @@ export interface TrackerStatus {
   app: string | null;
 }
 
+export type BlockMode = 'always' | 'schedule' | 'quota';
+
+/** A block rule, as `get_blocking` returns it (see src-tauri/src/blocking.rs). */
+export interface BlockRule {
+  id: number;
+  appId: number;
+  name: string;
+  kind: 'app' | 'site';
+  category: CategoryId;
+  icon: string | null;
+  mode: BlockMode;
+  /** Schedule, in minutes after midnight; end before start spans midnight. */
+  startMin: number;
+  endMin: number;
+  /** Monday = 1, Tuesday = 2, … Sunday = 64. */
+  days: number;
+  quotaMin: number;
+  enabled: boolean;
+  usedMinutes: number;
+  /** Paused right now. */
+  active: boolean;
+  reason: string | null;
+  /** When the pause ends (unix seconds). */
+  until: number | null;
+  /** Lifted by the user until then (unix seconds). */
+  snoozedUntil: number | null;
+}
+
+export interface BlockingOverview {
+  rules: BlockRule[];
+  /** End of the Focus session (unix seconds), if one is running. */
+  focusUntil: number | null;
+}
+
+/** Something that can be blocked, in the "Ajouter" sheet. */
+export interface BlockCandidate {
+  id: number;
+  name: string;
+  kind: 'app' | 'site';
+  category: CategoryId;
+  icon: string | null;
+  /** Time spent over the last 30 days. */
+  minutes: number;
+  hasRule: boolean;
+}
+
+/** What the rule sheet saves: a known app or website, or a typed domain. */
+export interface RuleInput {
+  appId?: number;
+  domain?: string;
+  mode: BlockMode;
+  startMin: number;
+  endMin: number;
+  days: number;
+  quotaMin: number;
+}
+
+/** Sent by the app when it closed a paused program. */
+export interface AppBlocked {
+  ruleId: number;
+  name: string;
+  category: CategoryId;
+  icon: string | null;
+  reason: string;
+  until: number | null;
+}
+
 /** Comparison with the previous period, as shown under the total. */
 export interface Delta {
   text: string;

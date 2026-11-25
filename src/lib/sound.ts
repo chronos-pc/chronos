@@ -3,7 +3,7 @@
  * Keep them short and quiet: they confirm an action, they never call for attention.
  */
 
-export type SoundName = 'tap' | 'segment' | 'on' | 'off' | 'open' | 'close' | 'success';
+export type SoundName = 'tap' | 'segment' | 'on' | 'off' | 'open' | 'close' | 'success' | 'pause';
 
 const STORAGE_KEY = 'sound';
 
@@ -87,6 +87,11 @@ const SOUNDS: Record<SoundName, () => void> = {
     tone(784, 0.14, 'sine', 0.045);
     tone(1047, 0.14, 'sine', 0.045, 0.09);
     tone(1568, 0.3, 'sine', 0.035, 0.18);
+  },
+  // Something was paused: a soft, descending pair of notes.
+  pause: () => {
+    tone(660, 0.22, 'sine', 0.045);
+    tone(495, 0.36, 'sine', 0.04, 0.14);
   },
 };
 

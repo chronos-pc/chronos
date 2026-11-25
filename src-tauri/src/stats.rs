@@ -319,7 +319,7 @@ fn heat_level(secs: i64) -> u8 {
     }
 }
 
-fn data_url(png: &[u8]) -> String {
+pub(crate) fn data_url(png: &[u8]) -> String {
     format!("data:image/png;base64,{}", base64(png))
 }
 

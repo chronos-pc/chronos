@@ -3,8 +3,17 @@
  * the screens show example data instead.
  */
 import type { CategoryId } from './categories';
-import { mockDashboard, mockUsage, setMockCategory } from './mock';
-import type { Dashboard, Period, TrackerStatus, Usage } from './types';
+import { mockDashboard, mockUsage, preview, setMockCategory } from './mock';
+import type {
+  AppBlocked,
+  BlockCandidate,
+  BlockingOverview,
+  Dashboard,
+  Period,
+  RuleInput,
+  TrackerStatus,
+  Usage,
+} from './types';
 import { isTauri } from './window';
 
 export const isPreview = !isTauri;
@@ -29,6 +38,52 @@ export function saveCategory(id: number, category: CategoryId): Promise<void> {
     return Promise.resolve();
   }
   return call<void>('set_category', { id, category });
+}
+
+export function fetchBlocking(): Promise<BlockingOverview> {
+  return isTauri ? call<BlockingOverview>('get_blocking') : Promise.resolve(preview.overview());
+}
+
+export function fetchCandidates(): Promise<BlockCandidate[]> {
+  return isTauri ? call<BlockCandidate[]>('get_block_candidates') : Promise.resolve(preview.candidates());
+}
+
+/** Creates or updates a rule. Rejects with a sentence for the user when something is wrong. */
+export function saveRule(rule: RuleInput): Promise<number> {
+  return isTauri ? call<number>('save_block_rule', { rule }) : Promise.resolve(preview.save(rule));
+}
+
+export function deleteRule(id: number): Promise<void> {
+  return isTauri ? call<void>('delete_block_rule', { id }) : Promise.resolve(preview.remove(id));
+}
+
+export function setRuleEnabled(id: number, enabled: boolean): Promise<void> {
+  return isTauri
+    ? call<void>('set_block_rule_enabled', { id, enabled })
+    : Promise.resolve(preview.setEnabled(id, enabled));
+}
+
+/** "Débloquer N min". */
+export function snoozeRule(id: number, minutes: number): Promise<void> {
+  return isTauri
+    ? call<void>('snooze_block_rule', { id, minutes })
+    : Promise.resolve(preview.snooze(id, minutes));
+}
+
+/** Resolves with the end of the session (unix seconds). */
+export function startFocus(minutes: number): Promise<number> {
+  return isTauri ? call<number>('start_focus', { minutes }) : Promise.resolve(preview.startFocus(minutes));
+}
+
+export function stopFocus(): Promise<void> {
+  return isTauri ? call<void>('stop_focus') : Promise.resolve(preview.stopFocus());
+}
+
+/** Calls `handler` each time the app closes a paused program. Returns the unsubscribe function. */
+export async function onAppBlocked(handler: (notice: AppBlocked) => void): Promise<() => void> {
+  if (!isTauri) return () => {};
+  const { listen } = await import('@tauri-apps/api/event');
+  return listen<AppBlocked>('app-blocked', (event) => handler(event.payload));
 }
 
 export function fetchStatus(): Promise<TrackerStatus> {

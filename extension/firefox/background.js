@@ -1,5 +1,6 @@
 /*
- * Temps d'écran: tells the desktop app which website is in front.
+ * Temps d'écran: tells the desktop app which website is in front, and shows a pause
+ * page on the websites the user chose to pause.
  * Only the domain is sent (youtube.com): never the full address, the page title or
  * anything from the page. Nothing leaves the computer: the app runs locally and is
  * reached through native messaging.
@@ -12,6 +13,7 @@ const HOST = 'com.tempsecran.bridge';
 const HEARTBEAT_MS = 5000;
 /** When the app is not installed yet, try again from time to time. */
 const RETRY_MS = 30000;
+const PAUSE_PAGE = browser.runtime.getURL('blocked.html');
 
 const state = {
   port: null,
@@ -20,6 +22,8 @@ const state = {
   /** Last domain reported, for the popup. */
   domain: null,
   focusedWindow: browser.windows.WINDOW_ID_NONE,
+  /** Websites paused right now: [{ domain, reason, until }], sent by the app. */
+  blocked: [],
 };
 
 /** "https://www.youtube.com/watch?v=…" → "youtube.com"; browser pages → null. */
@@ -30,6 +34,42 @@ function domainOf(url) {
     return hostname.replace(/^(www|m)\./, '') || null;
   } catch {
     return null;
+  }
+}
+
+/** The pause covering a domain (subdomains included), if any. */
+function pauseFor(domain) {
+  if (!domain) return null;
+  return state.blocked.find((site) => domain === site.domain || domain.endsWith(`.${site.domain}`)) ?? null;
+}
+
+function isPausePage(url) {
+  return typeof url === 'string' && url.startsWith(PAUSE_PAGE);
+}
+
+/** Replaces a paused website by the pause page (private windows are left alone). */
+function guard(tab) {
+  if (!tab || tab.incognito || !tab.url || isPausePage(tab.url)) return;
+  const pause = pauseFor(domainOf(tab.url));
+  if (!pause) return;
+  const page = `${PAUSE_PAGE}?domain=${encodeURIComponent(pause.domain)}&url=${encodeURIComponent(tab.url)}`;
+  browser.tabs.update(tab.id, { url: page }).catch(() => {});
+}
+
+/** After the list changed: pause newly paused tabs, give back the ones lifted. */
+async function guardAll() {
+  const tabs = await browser.tabs.query({}).catch(() => []);
+  for (const tab of tabs) {
+    if (!isPausePage(tab.url)) {
+      guard(tab);
+      continue;
+    }
+    const params = new URL(tab.url).searchParams;
+    const domain = params.get('domain');
+    const original = params.get('url');
+    if (domain && !pauseFor(domain) && original && /^https?:/.test(original)) {
+      browser.tabs.update(tab.id, { url: original }).catch(() => {});
+    }
   }
 }
 
@@ -47,7 +87,7 @@ async function report() {
   const audible = Boolean(tab && tab.audible && !(tab.mutedInfo && tab.mutedInfo.muted));
   state.domain = domain;
   try {
-    state.port.postMessage({ domain, audible });
+    state.port.postMessage({ type: 'tab', domain, audible });
   } catch {
     // The connection closed meanwhile: onDisconnect takes care of reconnecting.
   }
@@ -63,11 +103,18 @@ function connect() {
   }
   state.port = port;
   port.onMessage.addListener((message) => {
-    if (message && message.ok) state.connected = true;
+    if (!message) return;
+    if (message.ok) state.connected = true;
+    if (message.type === 'blocked' && Array.isArray(message.sites)) {
+      state.blocked = message.sites;
+      guardAll();
+    }
   });
   port.onDisconnect.addListener(() => {
     state.port = null;
     state.connected = false;
+    // Without the app, nothing is paused any more.
+    state.blocked = [];
     setTimeout(connect, RETRY_MS);
   });
   report();
@@ -83,16 +130,25 @@ browser.tabs.onActivated.addListener(({ windowId }) => {
 });
 
 browser.tabs.onUpdated.addListener(
-  (_tabId, _changeInfo, tab) => {
+  (_tabId, changeInfo, tab) => {
+    if (changeInfo.url) guard(tab);
     if (tab.active && tab.windowId === state.focusedWindow) report();
   },
   { properties: ['url', 'audible', 'mutedInfo'] },
 );
 
-// The popup asks how things are going.
+// Questions from the popup and the pause page.
 browser.runtime.onMessage.addListener((message) => {
   if (message === 'status') {
-    return Promise.resolve({ connected: state.connected, domain: state.domain });
+    return Promise.resolve({ connected: state.connected, domain: state.domain, paused: state.blocked.length });
+  }
+  if (message && message.type === 'pause') {
+    return Promise.resolve(pauseFor(message.domain));
+  }
+  if (message && message.type === 'snooze' && state.port) {
+    // The app lifts the pause, then sends the new list: guardAll gives the page back.
+    state.port.postMessage({ type: 'snooze', domain: message.domain, minutes: message.minutes ?? 5 });
+    return Promise.resolve(true);
   }
   return undefined;
 });
