@@ -1,6 +1,6 @@
 //! Bridge with the Firefox extension (native messaging).
 //!
-//! Firefox starts this same executable as `temps-ecran.exe <manifest> <extension id>`
+//! Firefox starts this same executable as `chronos.exe <manifest> <extension id>`
 //! and exchanges JSON messages over stdin/stdout, each prefixed by its length.
 //!
 //! From the extension:
@@ -22,7 +22,8 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
-/// Name the extension connects to (`browser.runtime.connectNative`).
+/// Name the extension connects to (`browser.runtime.connectNative`). Like the extension id,
+/// it keeps the app's first name (Temps d'écran) so installed extensions keep working.
 pub const HOST_NAME: &str = "com.tempsecran.bridge";
 /// Only this extension may start the bridge.
 pub const EXTENSION_ID: &str = "temps-ecran@tempsecran";
@@ -213,7 +214,7 @@ pub fn register(data_dir: &Path) -> Result<(), Box<dyn Error>> {
     let manifest_path = data_dir.join("firefox-bridge.json");
     let manifest = json!({
         "name": HOST_NAME,
-        "description": "Temps d'écran : temps passé par site",
+        "description": "Chronos : temps passé par site",
         "path": std::env::current_exe()?,
         "type": "stdio",
         "allowed_extensions": [EXTENSION_ID],

@@ -1,0 +1,156 @@
+/*
+ * Color styles, chosen in Réglages → Apparence (list in src/lib/theme.ts).
+ * A style is applied with `data-theme` on <html>; the previews of the settings page use
+ * the same attribute, so every style defines every variable below (a preview must not
+ * inherit the page's colors). The rest of the design lives in tokens.css.
+ *
+ * --halo-*: slow color clouds behind the glass.     --cat-*: categories (ring, bars).
+ * --tile-*: deep tint behind app icons.               --heat-*: heatmap levels 1 to 4.
+ * --blue: accent (main buttons, selection), --on-accent: text on it.
+ * --green: "on" and "all good" (switches, Focus running), --knob-on: knob of a switch on.
+ */
+
+:root,
+[data-theme='aurore'] {
+  --bg: #07070a;
+  --halo-1: #5ee6c0;
+  --halo-2: #ff6fae;
+  --halo-3: #a88bff;
+  --cat-work: #5ee6c0;
+  --cat-social: #ff6fae;
+  --cat-video: #a88bff;
+  --cat-other: #8e8e93;
+  --tile-work: #053a30;
+  --tile-social: #4b1528;
+  --tile-video: #2a1f4f;
+  --tile-other: #2b2b30;
+  --heat-1: rgba(94, 230, 192, 0.18);
+  --heat-2: rgba(94, 230, 192, 0.38);
+  --heat-3: rgba(94, 230, 192, 0.62);
+  --heat-4: #5ee6c0;
+  --blue: #0a84ff;
+  --blue-soft: rgba(10, 132, 255, 0.22);
+  --blue-glow: rgba(10, 132, 255, 0.7);
+  --on-accent: #ffffff;
+  --green: #30d158;
+  --green-soft: rgba(48, 209, 88, 0.12);
+  --green-edge: rgba(48, 209, 88, 0.4);
+  --knob-on: #ffffff;
+  --red: #ff453a;
+}
+
+/* Black and white: graphite clouds, categories from white to mid gray. */
+[data-theme='mono'] {
+  --bg: #030303;
+  --halo-1: #8e8e93;
+  --halo-2: #e5e5ea;
+  --halo-3: #48484a;
+  --cat-work: #f5f5f7;
+  --cat-social: #c7c7cc;
+  --cat-video: #98989d;
+  --cat-other: #6c6c70;
+  --tile-work: #2c2c2e;
+  --tile-social: #262628;
+  --tile-video: #212123;
+  --tile-other: #1c1c1e;
+  --heat-1: rgba(245, 245, 247, 0.12);
+  --heat-2: rgba(245, 245, 247, 0.26);
+  --heat-3: rgba(245, 245, 247, 0.46);
+  --heat-4: #f5f5f7;
+  --blue: #f5f5f7;
+  --blue-soft: rgba(245, 245, 247, 0.16);
+  --blue-glow: rgba(255, 255, 255, 0.28);
+  --on-accent: #0b0b0c;
+  --green: #f5f5f7;
+  --green-soft: rgba(245, 245, 247, 0.1);
+  --green-edge: rgba(245, 245, 247, 0.38);
+  --knob-on: #1c1c1e;
+  --red: #d1d1d6;
+}
+
+/* Ocean: teal, blue and indigo. */
+[data-theme='ocean'] {
+  --bg: #03070c;
+  --halo-1: #2dd4bf;
+  --halo-2: #3b82f6;
+  --halo-3: #818cf8;
+  --cat-work: #5eead4;
+  --cat-social: #60a5fa;
+  --cat-video: #a5b4fc;
+  --cat-other: #94a3b8;
+  --tile-work: #063b37;
+  --tile-social: #0c2b4e;
+  --tile-video: #252a55;
+  --tile-other: #1d2633;
+  --heat-1: rgba(94, 234, 212, 0.18);
+  --heat-2: rgba(94, 234, 212, 0.38);
+  --heat-3: rgba(94, 234, 212, 0.62);
+  --heat-4: #5eead4;
+  --blue: #1f8fff;
+  --blue-soft: rgba(31, 143, 255, 0.22);
+  --blue-glow: rgba(31, 143, 255, 0.65);
+  --on-accent: #ffffff;
+  --green: #2dd4bf;
+  --green-soft: rgba(45, 212, 191, 0.12);
+  --green-edge: rgba(45, 212, 191, 0.4);
+  --knob-on: #ffffff;
+  --red: #ff6b6b;
+}
+
+/* Dusk: amber, coral and violet. */
+[data-theme='crepuscule'] {
+  --bg: #0a0606;
+  --halo-1: #ff9f43;
+  --halo-2: #ff5e7e;
+  --halo-3: #9d5cff;
+  --cat-work: #ffc46b;
+  --cat-social: #ff7d93;
+  --cat-video: #c792ff;
+  --cat-other: #a8a29e;
+  --tile-work: #4a3110;
+  --tile-social: #4f1b26;
+  --tile-video: #351f52;
+  --tile-other: #2f2a27;
+  --heat-1: rgba(255, 196, 107, 0.18);
+  --heat-2: rgba(255, 196, 107, 0.38);
+  --heat-3: rgba(255, 196, 107, 0.62);
+  --heat-4: #ffc46b;
+  --blue: #ff8a3d;
+  --blue-soft: rgba(255, 138, 61, 0.22);
+  --blue-glow: rgba(255, 138, 61, 0.6);
+  --on-accent: #1d0d03;
+  --green: #ffb547;
+  --green-soft: rgba(255, 181, 71, 0.12);
+  --green-edge: rgba(255, 181, 71, 0.4);
+  --knob-on: #ffffff;
+  --red: #ff5f57;
+}
+
+/* Forest: emerald, lime and teal, with a straw yellow. */
+[data-theme='foret'] {
+  --bg: #040806;
+  --halo-1: #3ddc97;
+  --halo-2: #b5e550;
+  --halo-3: #2bb5a0;
+  --cat-work: #7ee8a8;
+  --cat-social: #e9d66b;
+  --cat-video: #5ccfc0;
+  --cat-other: #9ca393;
+  --tile-work: #0d3a23;
+  --tile-social: #3e3610;
+  --tile-video: #0c3a35;
+  --tile-other: #262b24;
+  --heat-1: rgba(126, 232, 168, 0.18);
+  --heat-2: rgba(126, 232, 168, 0.38);
+  --heat-3: rgba(126, 232, 168, 0.62);
+  --heat-4: #7ee8a8;
+  --blue: #4cd68a;
+  --blue-soft: rgba(76, 214, 138, 0.22);
+  --blue-glow: rgba(76, 214, 138, 0.55);
+  --on-accent: #03140a;
+  --green: #4cd68a;
+  --green-soft: rgba(76, 214, 138, 0.12);
+  --green-edge: rgba(76, 214, 138, 0.4);
+  --knob-on: #ffffff;
+  --red: #ff6b5e;
+}

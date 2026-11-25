@@ -1,8 +1,8 @@
 {
-  "name": "temps-ecran",
+  "name": "chronos",
   "private": true,
-  "version": "0.3.1",
-  "description": "Suivi du temps d'écran et blocage d'applications et de sites, pour Windows.",
+  "version": "0.4.0",
+  "description": "Chronos : suivi du temps d'écran, blocage d'applications et de sites, et tâches, pour Windows.",
   "license": "MIT",
   "type": "module",
   "scripts": {

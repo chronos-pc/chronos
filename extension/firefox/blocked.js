@@ -30,13 +30,13 @@ unlock.addEventListener('click', () => {
     .then((sent) => {
       if (!sent) {
         unlock.textContent = 'Débloquer 5 minutes';
-        status.textContent = "L'appli Temps d'écran ne répond pas. Ouvre-la, puis réessaie.";
+        status.textContent = "L'appli Chronos ne répond pas. Ouvre-la, puis réessaie.";
       }
       // Otherwise the extension brings the page back as soon as the app confirms.
     })
     .catch(() => {
       unlock.textContent = 'Débloquer 5 minutes';
-      status.textContent = "L'appli Temps d'écran ne répond pas. Ouvre-la, puis réessaie.";
+      status.textContent = "L'appli Chronos ne répond pas. Ouvre-la, puis réessaie.";
     });
 });
 

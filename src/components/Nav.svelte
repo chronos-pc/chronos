@@ -52,6 +52,10 @@
     height: 44px;
     margin-top: 4px;
   }
+  /* The black and white style has no color at all, logo included. */
+  :global([data-theme='mono']) .logo {
+    filter: grayscale(1);
+  }
   .items {
     position: relative;
     display: flex;

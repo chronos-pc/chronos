@@ -1,10 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import Icon from './Icon.svelte';
+  import Slider from './Slider.svelte';
   import Switch from './Switch.svelte';
   import { spotlight } from '../lib/actions';
   import { fetchAutostart, saveAutostart } from '../lib/api';
-  import { prefs, setSound } from '../lib/prefs.svelte';
+  import { prefs, setTheme, setVolume } from '../lib/prefs.svelte';
   import { play } from '../lib/sound';
+  import { THEMES, type ThemeId } from '../lib/theme';
   import { showToast } from '../lib/toast.svelte';
 
   let autostart = $state(false);
@@ -32,10 +35,20 @@
     }
   }
 
-  function toggleSound() {
-    const on = !prefs.sound;
-    setSound(on);
-    showToast(on ? 'Sons activés' : 'Sons coupés', on ? 'sound' : 'mute', 'var(--blue)');
+  /** While the knob moves, a knock now and then lets the user hear the level. */
+  let lastPreview = 0;
+  function previewVolume(value: number) {
+    setVolume(value);
+    const now = performance.now();
+    if (now - lastPreview < 120) return;
+    lastPreview = now;
+    play('tap');
+  }
+
+  function chooseTheme(id: ThemeId) {
+    if (id === prefs.theme) return;
+    setTheme(id);
+    play('segment');
   }
 </script>
 
@@ -44,6 +57,25 @@
 </header>
 
 <div class="stack">
+  <section class="card glass spot" use:spotlight>
+    <h2 class="card-title">Apparence</h2>
+    <div class="themes" role="radiogroup" aria-label="Style de couleurs">
+      {#each THEMES as theme (theme.id)}
+        <button class="theme" role="radio" aria-checked={prefs.theme === theme.id} onclick={() => chooseTheme(theme.id)}>
+          <!-- Drawn in its own colors: data-theme applies the style to this preview only. -->
+          <span class="preview" data-theme={theme.id} aria-hidden="true">
+            <i></i><i></i><i></i>
+            <span class="ring"></span>
+            {#if prefs.theme === theme.id}
+              <span class="tick"><Icon name="check" size={13} stroke={2.6} /></span>
+            {/if}
+          </span>
+          <span class="theme-name">{theme.name}</span>
+        </button>
+      {/each}
+    </div>
+  </section>
+
   <section class="card glass spot" use:spotlight>
     <h2 class="card-title">Général</h2>
     <ul>
@@ -56,10 +88,21 @@
       </li>
       <li>
         <div>
-          <div class="name">Sons de l'interface</div>
-          <div class="hint">De petits sons confirment chaque action.</div>
+          <div class="name">Volume des sons</div>
+          <div class="hint">De petits sons confirment chaque action. Tout à gauche : silence.</div>
         </div>
-        <Switch checked={prefs.sound} label="Sons de l'interface" onchange={toggleSound} />
+        <div class="volume">
+          <Icon name={prefs.volume > 0 ? 'sound' : 'mute'} size={18} />
+          <Slider
+            value={prefs.volume}
+            step={5}
+            label="Volume des sons"
+            valuetext={prefs.volume > 0 ? `${prefs.volume} %` : 'Muet'}
+            oninput={previewVolume}
+            onchange={previewVolume}
+          />
+          <span class="level">{prefs.volume > 0 ? `${prefs.volume} %` : 'Muet'}</span>
+        </div>
       </li>
     </ul>
   </section>
@@ -68,8 +111,8 @@
     <h2 class="card-title">Confidentialité</h2>
     <p class="text">
       L'appli enregistre seulement le nom des logiciels que tu utilises et le temps passé dessus.
-      Jamais le contenu de tes fenêtres, ni ce que tu tapes. Tout reste sur ce PC : rien n'est
-      envoyé sur Internet.
+      Jamais le contenu de tes fenêtres, ni ce que tu tapes. Tout reste sur ce PC, tes tâches
+      aussi : rien n'est envoyé sur Internet.
     </p>
   </section>
 </div>
@@ -124,5 +167,123 @@
     margin: 0;
     line-height: 1.55;
     color: var(--fg-2);
+  }
+
+  /* Volume */
+  .volume {
+    display: grid;
+    grid-template-columns: 18px 180px 44px;
+    align-items: center;
+    gap: 12px;
+    color: var(--fg-2);
+  }
+  .level {
+    font-size: var(--fs-label);
+    font-weight: 500;
+    text-align: right;
+    color: var(--fg);
+  }
+
+  /* Color styles: a small preview of each, in its own colors */
+  .themes {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .theme {
+    display: grid;
+    justify-items: center;
+    gap: 9px;
+    min-width: 0;
+    border-radius: 18px;
+    transition: transform 0.35s var(--spring);
+  }
+  .theme:active {
+    transform: scale(0.95);
+  }
+  .preview {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    overflow: hidden;
+    border-radius: 16px;
+    background: var(--bg);
+    box-shadow: inset 0 0 0 0.5px var(--line);
+    outline: 2px solid transparent;
+    outline-offset: 3px;
+    transition: outline-color var(--dur-fast);
+  }
+  .theme[aria-checked='true'] .preview {
+    outline-color: var(--blue);
+  }
+  .preview i {
+    position: absolute;
+    border-radius: 50%;
+    filter: blur(12px);
+  }
+  .preview i:nth-child(1) {
+    width: 70%;
+    height: 90%;
+    left: -20%;
+    top: -30%;
+    background: var(--halo-1);
+    opacity: 0.55;
+  }
+  .preview i:nth-child(2) {
+    width: 60%;
+    height: 80%;
+    right: -20%;
+    top: 10%;
+    background: var(--halo-2);
+    opacity: 0.45;
+  }
+  .preview i:nth-child(3) {
+    width: 55%;
+    height: 75%;
+    left: 25%;
+    bottom: -40%;
+    background: var(--halo-3);
+    opacity: 0.5;
+  }
+  .ring {
+    position: absolute;
+    inset: 0;
+    width: 38%;
+    aspect-ratio: 1;
+    margin: auto;
+    border-radius: 50%;
+    background: conic-gradient(
+      var(--cat-work) 0 38%,
+      var(--cat-social) 0 64%,
+      var(--cat-video) 0 84%,
+      var(--cat-other) 0
+    );
+    -webkit-mask: radial-gradient(farthest-side, transparent 60%, #000 62%);
+    mask: radial-gradient(farthest-side, transparent 60%, #000 62%);
+  }
+  .tick {
+    position: absolute;
+    right: 7px;
+    bottom: 7px;
+    width: 22px;
+    height: 22px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--blue);
+    color: var(--on-accent);
+  }
+  .theme-name {
+    max-width: 100%;
+    overflow: hidden;
+    font-size: var(--fs-label);
+    color: var(--fg-2);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transition: color var(--dur-fast);
+  }
+  .theme[aria-checked='true'] .theme-name {
+    color: var(--fg);
+    font-weight: 600;
   }
 </style>

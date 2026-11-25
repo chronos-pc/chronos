@@ -1,8 +1,8 @@
 [package]
-name = "temps-ecran"
-version = "0.3.1"
-description = "Suivi du temps d'écran et blocage d'applications et de sites"
-authors = ["Les contributeurs de Temps d'écran"]
+name = "chronos"
+version = "0.4.0"
+description = "Chronos : suivi du temps d'écran, blocage d'applications et de sites, tâches"
+authors = ["Les contributeurs de Chronos"]
 license = "MIT"
 repository = ""
 edition = "2024"
@@ -11,7 +11,7 @@ rust-version = "1.90"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [lib]
-name = "temps_ecran_lib"
+name = "chronos_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

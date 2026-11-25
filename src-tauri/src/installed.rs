@@ -184,7 +184,7 @@ mod imp {
             || name.contains("uninstall")
             || name.contains("désinstall")
             || name.contains("desinstall")
-            || file == "temps-ecran.exe")
+            || crate::blocking::OWN_PROGRAMS.contains(&file))
     }
 
     /// Squirrel apps (Discord, Slack…) start through `Update.exe --processStart Discord.exe`:

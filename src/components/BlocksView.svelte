@@ -140,7 +140,7 @@
     padding: 16px 18px;
     border-radius: var(--r-tile);
     color: var(--green);
-    background: linear-gradient(180deg, var(--green-soft), rgba(48, 209, 88, 0.05));
+    background: linear-gradient(180deg, var(--green-soft), color-mix(in srgb, var(--green) 5%, transparent));
   }
   .focus-text {
     flex: 1;

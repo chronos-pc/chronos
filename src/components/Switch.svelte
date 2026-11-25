@@ -37,6 +37,7 @@
   }
   .switch[aria-checked='true']::after {
     transform: translateX(20px);
+    background: var(--knob-on);
   }
   .switch[aria-checked='true']:active::after {
     transform: translateX(14px);

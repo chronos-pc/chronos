@@ -15,6 +15,7 @@
   import RingCard from './components/RingCard.svelte';
   import RuleSheet from './components/RuleSheet.svelte';
   import Settings from './components/Settings.svelte';
+  import TasksView from './components/TasksView.svelte';
   import TitleBar from './components/TitleBar.svelte';
   import Toast from './components/Toast.svelte';
   import TopList from './components/TopList.svelte';
@@ -330,6 +331,8 @@
             ontoggle={toggleRule}
             onstopfocus={endFocusSession}
           />
+        {:else if view === 'tasks'}
+          <TasksView />
         {:else if view === 'history'}
           <HistoryView {revision} onedit={editCategory} />
         {:else}

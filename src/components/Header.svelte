@@ -4,7 +4,7 @@
   import { isPreview } from '../lib/api';
   import { formatToday } from '../lib/format';
   import { PERIODS } from '../lib/periods';
-  import { prefs, setSound } from '../lib/prefs.svelte';
+  import { prefs, toggleMute } from '../lib/prefs.svelte';
   import { showToast } from '../lib/toast.svelte';
   import type { Period, TrackerStatus } from '../lib/types';
 
@@ -40,9 +40,9 @@
   }
 
   function toggleSound() {
-    const on = !prefs.sound;
-    setSound(on);
-    showToast(on ? 'Sons activés' : 'Sons coupés', on ? 'sound' : 'mute', 'var(--blue)');
+    toggleMute();
+    const on = prefs.volume > 0;
+    showToast(on ? `Sons activés · ${prefs.volume} %` : 'Sons coupés', on ? 'sound' : 'mute', 'var(--blue)');
   }
 </script>
 
@@ -57,11 +57,11 @@
     <Segmented bind:value={period} options={PERIODS} />
     <button
       class="icon-button glass"
-      aria-label={prefs.sound ? 'Couper les sons' : 'Activer les sons'}
-      title={prefs.sound ? 'Couper les sons' : 'Activer les sons'}
+      aria-label={prefs.volume > 0 ? 'Couper les sons' : 'Activer les sons'}
+      title={prefs.volume > 0 ? 'Couper les sons' : 'Activer les sons'}
       onclick={toggleSound}
     >
-      <Icon name={prefs.sound ? 'sound' : 'mute'} size={19} />
+      <Icon name={prefs.volume > 0 ? 'sound' : 'mute'} size={19} />
     </button>
     <button class="cta" class:running={focusRunning} onclick={onfocus}>
       <Icon name="bolt" size={16} />

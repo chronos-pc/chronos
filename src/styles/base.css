@@ -56,14 +56,14 @@ button:focus-visible {
   height: 46vw;
   left: -8vw;
   top: -10vw;
-  background: var(--cat-work);
+  background: var(--halo-1);
 }
 .aurora i:nth-child(2) {
   width: 40vw;
   height: 40vw;
   right: -10vw;
   top: 20vh;
-  background: var(--cat-social);
+  background: var(--halo-2);
   opacity: 0.28;
   animation-delay: -8s;
 }
@@ -72,7 +72,7 @@ button:focus-visible {
   height: 36vw;
   left: 30vw;
   bottom: -18vw;
-  background: var(--cat-video);
+  background: var(--halo-3);
   opacity: 0.3;
   animation-delay: -15s;
 }

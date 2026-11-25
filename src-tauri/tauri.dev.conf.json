@@ -1,5 +1,5 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "identifier": "com.tempsecran.desktop.dev",
-  "productName": "Temps Ecran Dev"
+  "productName": "Chronos Dev"
 }

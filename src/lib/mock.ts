@@ -11,6 +11,7 @@ import type {
   Dashboard,
   Period,
   RuleInput,
+  Task,
   TopApp,
   Usage,
 } from './types';
@@ -160,6 +161,63 @@ export const preview = {
   },
   stopFocus(): void {
     focusUntil = 0;
+  },
+};
+
+/* ---------- Tasks (preview: a simplified copy of src-tauri/src/tasks.rs) ---------- */
+
+const MAX_TITLE = 200;
+let tasks: Task[] = [
+  { id: 1, title: 'Monter la vidéo de demain', created: nowSec() - 7200, done: null },
+  { id: 2, title: 'Répondre aux commentaires', created: nowSec() - 5400, done: null },
+  { id: 3, title: 'Choisir la musique du montage', created: nowSec() - 3600, done: null },
+  { id: 4, title: 'Écrire le script', created: nowSec() - 90_000, done: nowSec() - 1800 },
+];
+let nextTaskId = 5;
+
+function cleanTitle(title: string): string {
+  const clean = title.split(/\s+/).filter(Boolean).join(' ');
+  if (!clean) throw "Écris d'abord ta tâche";
+  if ([...clean].length > MAX_TITLE) throw `Une tâche fait ${MAX_TITLE} caractères au plus`;
+  return clean;
+}
+
+function findTask(id: number): Task {
+  const task = tasks.find((t) => t.id === id);
+  if (!task) throw 'Tâche introuvable';
+  return task;
+}
+
+export const previewTasks = {
+  list(): Task[] {
+    return tasks
+      .map((t) => ({ ...t }))
+      .sort((a, b) =>
+        a.done === null || b.done === null
+          ? Number(a.done !== null) - Number(b.done !== null) || a.created - b.created
+          : b.done - a.done,
+      );
+  },
+  add(title: string): Task {
+    const task = { id: nextTaskId++, title: cleanTitle(title), created: nowSec(), done: null };
+    tasks.push(task);
+    return { ...task };
+  },
+  setDone(id: number, done: boolean): void {
+    const task = findTask(id);
+    task.done = done ? (task.done ?? nowSec()) : null;
+  },
+  rename(id: number, title: string): void {
+    findTask(id).title = cleanTitle(title);
+  },
+  remove(id: number): void {
+    findTask(id);
+    tasks = tasks.filter((t) => t.id !== id);
+  },
+  clearDone(): number {
+    const before = tasks.length;
+    tasks = tasks.filter((t) => t.done === null);
+    return before - tasks.length;
   },
 };
 

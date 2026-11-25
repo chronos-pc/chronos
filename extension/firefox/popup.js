@@ -16,7 +16,7 @@ function show(connected, domain, paused) {
   } else {
     status.textContent = 'Appli introuvable';
     detail.textContent =
-      "Installe Temps d'écran (version 0.2 ou plus récente) et lance-la une fois. L'extension se reconnecte toute seule.";
+      "Installe l'appli Chronos et lance-la une fois. L'extension se reconnecte toute seule.";
   }
 }
 

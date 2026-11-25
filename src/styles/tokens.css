@@ -1,13 +1,11 @@
 /*
- * Design tokens: "verre liquide" theme (dark, single theme by design).
- * Every color, surface, radius, font size and motion curve of the UI lives here.
+ * Design tokens: "verre liquide" design (dark).
+ * Every surface, radius, font size and motion curve of the UI lives here; the colors
+ * that change with the chosen style (canvas, accents, categories) live in themes.css.
  * Components use these tokens, never raw values.
  */
 :root {
   color-scheme: dark;
-
-  /* Canvas */
-  --bg: #07070a;
 
   /* Glass surfaces */
   --glass-top: rgba(255, 255, 255, 0.075);
@@ -33,35 +31,13 @@
   --fg: #f5f5f7;
   --fg-2: rgba(235, 235, 245, 0.62);
   --fg-3: rgba(235, 235, 245, 0.32);
-  --on-accent: #ffffff;
 
-  /* System colors */
-  --blue: #0a84ff;
-  --blue-soft: rgba(10, 132, 255, 0.22);
-  --blue-glow: rgba(10, 132, 255, 0.7);
-  --red: #ff453a;
-  --green: #30d158;
-  --green-soft: rgba(48, 209, 88, 0.12);
-  --green-edge: rgba(48, 209, 88, 0.4);
+  /* Switches (the accent colors are in themes.css) */
   --switch-off: rgba(120, 120, 128, 0.32);
   --knob: #ffffff;
 
-  /* Categories, and the deep tint used behind their icons */
-  --cat-work: #5ee6c0;
-  --cat-social: #ff6fae;
-  --cat-video: #a88bff;
-  --cat-other: #8e8e93;
-  --tile-work: #053a30;
-  --tile-social: #4b1528;
-  --tile-video: #2a1f4f;
-  --tile-other: #2b2b30;
-
-  /* Heatmap levels (0 = nothing, 4 = busiest) */
+  /* Heatmap: empty hour (levels 1 to 4 are in themes.css) */
   --heat-0: var(--fill-1);
-  --heat-1: rgba(94, 230, 192, 0.18);
-  --heat-2: rgba(94, 230, 192, 0.38);
-  --heat-3: rgba(94, 230, 192, 0.62);
-  --heat-4: var(--cat-work);
 
   /* Radii */
   --r-card: 26px;

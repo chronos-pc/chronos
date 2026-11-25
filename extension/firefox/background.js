@@ -1,5 +1,5 @@
 /*
- * Temps d'écran: tells the desktop app which website is in front, and shows a pause
+ * Chronos: tells the desktop app which website is in front, and shows a pause
  * page on the websites the user chose to pause.
  * Only the domain is sent (youtube.com): never the full address, the page title or
  * anything from the page. Nothing leaves the computer: the app runs locally and is

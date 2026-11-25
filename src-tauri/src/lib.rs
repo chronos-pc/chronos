@@ -7,6 +7,7 @@ mod identity;
 mod installed;
 mod platform;
 mod stats;
+mod tasks;
 mod tracker;
 
 use std::path::{Path, PathBuf};
@@ -21,6 +22,25 @@ use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 /// Passed when Windows starts the app at login: stay in the tray, no window.
 const START_HIDDEN_FLAG: &str = "--minimized";
 const DB_FILE: &str = "usage.db";
+/// Setting: start with Windows was switched on once. Windows names the entry after the
+/// app, so the name Chronos needed its own (the key used before was "autostart_initialized").
+const AUTOSTART_SET: &str = "autostart_initialized_chronos";
+
+/// Before the name Chronos (0.4), Windows started the app as "Temps Ecran": that entry
+/// points to the old program, removed with it.
+fn forget_old_autostart() {
+    #[cfg(windows)]
+    {
+        for key in [
+            r"Software\Microsoft\Windows\CurrentVersion\Run",
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run",
+        ] {
+            if let Ok(key) = windows_registry::CURRENT_USER.create(key) {
+                let _ = key.remove_value("Temps Ecran");
+            }
+        }
+    }
+}
 
 struct AppState {
     db: Mutex<rusqlite::Connection>,
@@ -135,6 +155,55 @@ fn stop_focus(state: State<'_, AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn get_tasks(state: State<'_, AppState>) -> Result<Vec<tasks::Task>, String> {
+    let conn = database(&state)?;
+    tasks::list(&conn).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn add_task(title: String, state: State<'_, AppState>) -> Result<tasks::Task, String> {
+    let conn = database(&state)?;
+    tasks::add(&conn, &title, tracker::unix_now())
+}
+
+#[tauri::command]
+fn set_task_done(id: i64, done: bool, state: State<'_, AppState>) -> Result<(), String> {
+    let conn = database(&state)?;
+    match tasks::set_done(&conn, id, done, tracker::unix_now()) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err("Tâche introuvable".into()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+#[tauri::command]
+fn rename_task(id: i64, title: String, state: State<'_, AppState>) -> Result<(), String> {
+    let conn = database(&state)?;
+    if tasks::rename(&conn, id, &title)? {
+        Ok(())
+    } else {
+        Err("Tâche introuvable".into())
+    }
+}
+
+#[tauri::command]
+fn delete_task(id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    let conn = database(&state)?;
+    match tasks::delete(&conn, id) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err("Tâche introuvable".into()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Removes the tasks done; returns how many.
+#[tauri::command]
+fn clear_done_tasks(state: State<'_, AppState>) -> Result<usize, String> {
+    let conn = database(&state)?;
+    tasks::clear_done(&conn).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn get_status(state: State<'_, AppState>) -> tracker::LiveStatus {
     state
         .status
@@ -175,7 +244,7 @@ fn data_dir(identifier: &str) -> PathBuf {
         .join(identifier)
 }
 
-/// Development helper: `temps-ecran --dump-dashboard day|week|month` prints what the
+/// Development helper: `chronos --dump-dashboard day|week|month` prints what the
 /// dashboard would receive.
 fn dump_dashboard(db_path: &Path, period: &str) -> Result<(), Box<dyn std::error::Error>> {
     let period: stats::Period = serde_json::from_value(serde_json::Value::from(period))?;
@@ -267,12 +336,13 @@ pub fn run() {
 
             if !cfg!(debug_assertions) {
                 // The installed app starts with Windows by default (the user can turn it off).
-                if db::setting(&conn, "autostart_initialized")?.is_none() {
+                if db::setting(&conn, AUTOSTART_SET)?.is_none() {
                     if let Err(error) = app.autolaunch().enable() {
                         log::warn!("cannot enable start with Windows: {error}");
                     }
-                    db::set_setting(&conn, "autostart_initialized", "1")?;
+                    db::set_setting(&conn, AUTOSTART_SET, "1")?;
                 }
+                forget_old_autostart();
                 // Lets the Firefox extension find the bridge (development builds leave it alone).
                 if let Err(error) = bridge::register(&data_dir) {
                     log::warn!("cannot register the Firefox bridge: {error}");
@@ -295,7 +365,7 @@ pub fn run() {
             let quit = MenuItem::with_id(app, "quit", "Quitter", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open, &quit])?;
             let mut tray = TrayIconBuilder::with_id("main-tray")
-                .tooltip("Temps d'écran")
+                .tooltip("Chronos")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
@@ -345,6 +415,12 @@ pub fn run() {
             snooze_block_rule,
             start_focus,
             stop_focus,
+            get_tasks,
+            add_task,
+            set_task_done,
+            rename_task,
+            delete_task,
+            clear_done_tasks,
             get_status,
             get_autostart,
             set_autostart

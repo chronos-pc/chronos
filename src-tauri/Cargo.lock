@@ -530,6 +530,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "chronos"
+version = "0.4.0"
+dependencies = [
+ "chrono",
+ "log",
+ "png",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-autostart",
+ "tauri-plugin-log",
+ "tauri-plugin-single-instance",
+ "windows",
+ "windows-registry",
+]
+
+[[package]]
 name = "combine"
 version = "4.6.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4075,25 +4094,6 @@ dependencies = [
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "temps-ecran"
-version = "0.3.1"
-dependencies = [
- "chrono",
- "log",
- "png",
- "rusqlite",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-autostart",
- "tauri-plugin-log",
- "tauri-plugin-single-instance",
- "windows",
- "windows-registry",
 ]
 
 [[package]]

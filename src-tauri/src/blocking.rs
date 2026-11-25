@@ -163,12 +163,15 @@ pub fn used_today(conn: &Connection, time: DateTime<Local>) -> rusqlite::Result<
     Ok(used)
 }
 
+/// This app's program, under its current and its first name (Temps d'écran).
+pub const OWN_PROGRAMS: [&str; 2] = ["chronos.exe", "temps-ecran.exe"];
+
 /// Windows' own programs (and this app) cannot be blocked: closing them would break the PC.
 pub fn is_protected(app: &db::App) -> bool {
     app.kind == db::APP
         && (app.path.starts_with("c:\\windows\\")
             || app.path == "protected"
-            || app.path.ends_with("\\temps-ecran.exe"))
+            || OWN_PROGRAMS.iter().any(|exe| app.path.ends_with(&format!("\\{exe}"))))
 }
 
 /// A rule as the interface shows it.
@@ -575,6 +578,7 @@ mod tests {
         };
         assert!(is_protected(&app("c:\\windows\\explorer.exe")));
         assert!(is_protected(&app("c:\\users\\me\\appdata\\local\\temps ecran\\temps-ecran.exe")));
+        assert!(is_protected(&app("c:\\users\\me\\appdata\\local\\chronos\\chronos.exe")));
         assert!(!is_protected(&app("c:\\users\\me\\appdata\\local\\discord\\app-1\\discord.exe")));
     }
 

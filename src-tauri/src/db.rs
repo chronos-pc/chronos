@@ -1,5 +1,6 @@
 //! Local SQLite storage: one row per app or website, one row per continuous stretch
-//! of use. Nothing else is stored: no window titles, no page addresses, no keystrokes.
+//! of use, the block rules and the user's tasks. Nothing else: no window titles, no page
+//! addresses, no keystrokes.
 
 use crate::identity;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -57,7 +58,7 @@ pub struct BrowserTab {
     pub updated: i64,
 }
 
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 
 const SCHEMA_V1: &str = "
     CREATE TABLE IF NOT EXISTS apps (
@@ -102,6 +103,14 @@ const SCHEMA_V3: &str = "
         snooze_until INTEGER NOT NULL DEFAULT 0     -- block lifted by the user until then
     );";
 
+const SCHEMA_V5: &str = "
+    CREATE TABLE IF NOT EXISTS tasks (
+        id      INTEGER PRIMARY KEY,
+        title   TEXT NOT NULL,
+        created INTEGER NOT NULL,       -- unix seconds
+        done    INTEGER                 -- unix seconds when validated, NULL while to do
+    );";
+
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     let mut conn = Connection::open(path)?;
     conn.busy_timeout(Duration::from_secs(5))?;
@@ -130,13 +139,16 @@ fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     if version < 4 {
         rekey_apps(&tx)?;
     }
+    if version < 5 {
+        tx.execute_batch(SCHEMA_V5)?;
+    }
     if version < SCHEMA_VERSION {
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
     tx.commit()
 }
 
-/// Version 0.4 identifies programs with `identity::app_key` (version folders replaced by
+/// Version 0.3.1 identifies programs with `identity::app_key` (version folders replaced by
 /// "*"): convert the paths stored before, and merge a program seen before and after an
 /// update into one, with one history and one block rule.
 fn rekey_apps(conn: &Connection) -> rusqlite::Result<()> {

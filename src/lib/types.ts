@@ -114,6 +114,16 @@ export interface RuleInput {
   quotaMin: number;
 }
 
+/** A task of the "Tâches" page (see src-tauri/src/tasks.rs). */
+export interface Task {
+  id: number;
+  title: string;
+  /** When it was added (unix seconds). */
+  created: number;
+  /** When it was validated (unix seconds), null while it is to do. */
+  done: number | null;
+}
+
 /** Sent by the app when it closed a paused program. */
 export interface AppBlocked {
   ruleId: number;

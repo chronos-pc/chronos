@@ -3,7 +3,7 @@
  * the screens show example data instead.
  */
 import type { CategoryId } from './categories';
-import { mockDashboard, mockUsage, preview, setMockCategory } from './mock';
+import { mockDashboard, mockUsage, preview, previewTasks, setMockCategory } from './mock';
 import type {
   AppBlocked,
   BlockCandidate,
@@ -11,6 +11,7 @@ import type {
   Dashboard,
   Period,
   RuleInput,
+  Task,
   TrackerStatus,
   Usage,
 } from './types';
@@ -77,6 +78,39 @@ export function startFocus(minutes: number): Promise<number> {
 
 export function stopFocus(): Promise<void> {
   return isTauri ? call<void>('stop_focus') : Promise.resolve(preview.stopFocus());
+}
+
+/* ---------- Tasks (each call rejects with a sentence for the user when something is wrong) */
+
+/** Runs a preview function as a promise, so its errors become rejections like the app's. */
+function previewCall<T>(run: () => T): Promise<T> {
+  return Promise.resolve().then(run);
+}
+
+/** To do first (oldest first), then done (latest first). */
+export function fetchTasks(): Promise<Task[]> {
+  return isTauri ? call<Task[]>('get_tasks') : previewCall(() => previewTasks.list());
+}
+
+export function addTask(title: string): Promise<Task> {
+  return isTauri ? call<Task>('add_task', { title }) : previewCall(() => previewTasks.add(title));
+}
+
+export function setTaskDone(id: number, done: boolean): Promise<void> {
+  return isTauri ? call<void>('set_task_done', { id, done }) : previewCall(() => previewTasks.setDone(id, done));
+}
+
+export function renameTask(id: number, title: string): Promise<void> {
+  return isTauri ? call<void>('rename_task', { id, title }) : previewCall(() => previewTasks.rename(id, title));
+}
+
+export function deleteTask(id: number): Promise<void> {
+  return isTauri ? call<void>('delete_task', { id }) : previewCall(() => previewTasks.remove(id));
+}
+
+/** Resolves with how many tasks were removed. */
+export function clearDoneTasks(): Promise<number> {
+  return isTauri ? call<number>('clear_done_tasks') : previewCall(() => previewTasks.clearDone());
 }
 
 /** Calls `handler` each time the app closes a paused program. Returns the unsubscribe function. */

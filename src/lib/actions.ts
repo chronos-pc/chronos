@@ -1,3 +1,9 @@
+/** Svelte action: focuses a field as soon as it appears, its text selected. */
+export function focusAndSelect(node: HTMLInputElement) {
+  node.focus();
+  node.select();
+}
+
 /** Svelte action: moves the glass highlight (.glass.spot::after) under the pointer. */
 export function spotlight(node: HTMLElement) {
   const move = (event: PointerEvent) => {

@@ -42,6 +42,23 @@ export function formatClockTime(unixSeconds: number): string {
   return formatTimeOfDay(date.getHours() * 60 + date.getMinutes());
 }
 
+/** Start of the local day of a moment (unix seconds). */
+export function startOfDay(unixSeconds: number): number {
+  const date = new Date(unixSeconds * 1000);
+  date.setHours(0, 0, 0, 0);
+  return Math.floor(date.getTime() / 1000);
+}
+
+/** When a task was done: "à 14 h 05" today, "hier", then "lun. 24 nov.". */
+export function formatDoneAt(unixSeconds: number, now = Date.now() / 1000): string {
+  const days = Math.round((startOfDay(now) - startOfDay(unixSeconds)) / 86_400);
+  if (days <= 0) return `à ${formatClockTime(unixSeconds)}`;
+  if (days === 1) return 'hier';
+  return new Intl.DateTimeFormat('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' }).format(
+    new Date(unixSeconds * 1000),
+  );
+}
+
 export const DAY_NAMES = ['lun', 'mar', 'mer', 'jeu', 'ven', 'sam', 'dim'];
 
 /** Days bitmask (Monday = 1 … Sunday = 64) → "tous les jours", "en semaine", "lun, mer". */
