@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../lib/i18n.svelte';
   import Icon from './Icon.svelte';
   import { play } from '../lib/sound';
   import { closeWindow, isTauri, minimizeWindow, toggleMaximizeWindow } from '../lib/window';
@@ -8,13 +9,13 @@
 <div class="titlebar" data-tauri-drag-region>
   {#if isTauri}
     <div class="controls">
-      <button class="control" aria-label="Réduire" title="Réduire" onclick={() => { play('tap'); minimizeWindow(); }}>
+      <button class="control" aria-label={t('Réduire')} title={t('Réduire')} onclick={() => { play('tap'); minimizeWindow(); }}>
         <Icon name="minimize" size={14} stroke={1.6} />
       </button>
-      <button class="control" aria-label="Agrandir" title="Agrandir" onclick={() => { play('tap'); toggleMaximizeWindow(); }}>
+      <button class="control" aria-label={t('Agrandir')} title={t('Agrandir')} onclick={() => { play('tap'); toggleMaximizeWindow(); }}>
         <Icon name="maximize" size={12} stroke={1.6} />
       </button>
-      <button class="control close" aria-label="Fermer" title="Fermer (l'appli reste près de l'horloge)" onclick={() => { play('close'); closeWindow(); }}>
+      <button class="control close" aria-label={t('Fermer')} title={t("Fermer (l'appli reste près de l'horloge)")} onclick={() => { play('close'); closeWindow(); }}>
         <Icon name="close" size={14} stroke={1.6} />
       </button>
     </div>

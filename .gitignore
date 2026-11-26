@@ -7,3 +7,6 @@ dist/
 
 # Personal notes for Claude Code about the maintainer's machine
 CLAUDE.local.md
+
+# Local data of the sync server (npm run server)
+/data/

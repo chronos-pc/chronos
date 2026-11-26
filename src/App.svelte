@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from './lib/i18n.svelte';
   import { onMount } from 'svelte';
   import { fly } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
@@ -15,6 +16,7 @@
   import RingCard from './components/RingCard.svelte';
   import RuleSheet from './components/RuleSheet.svelte';
   import Settings from './components/Settings.svelte';
+  import SummarySheet from './components/SummarySheet.svelte';
   import TasksView from './components/TasksView.svelte';
   import TitleBar from './components/TitleBar.svelte';
   import Toast from './components/Toast.svelte';
@@ -22,10 +24,12 @@
   import {
     deleteRule,
     emptyDashboard,
+    fetchActivities,
     fetchBlocking,
     fetchDashboard,
     fetchStatus,
     onAppBlocked,
+    onAppEvent,
     saveCategory,
     saveRule,
     setRuleEnabled,
@@ -33,9 +37,10 @@
     startFocus,
     stopFocus,
   } from './lib/api';
-  import { CATEGORIES, type CategoryId } from './lib/categories';
+  import { categoryOf, setActivities, type CategoryId } from './lib/categories.svelte';
   import { formatClock, formatClockTime, formatDelta } from './lib/format';
   import { play } from './lib/sound';
+  import { startSync } from './lib/sync.svelte';
   import { showToast } from './lib/toast.svelte';
   import type {
     AppBlocked,
@@ -45,6 +50,7 @@
     Period,
     RuleInput,
     TopApp,
+    Task,
     TrackerStatus,
   } from './lib/types';
   import type { View } from './lib/views';
@@ -61,7 +67,7 @@
   let dash = $state<Dashboard>(emptyDashboard());
   let shown = $state<Period>('day');
   let status = $state<TrackerStatus>({ state: 'starting', app: null });
-  let blocking = $state<BlockingOverview>({ rules: [], focusUntil: null });
+  let blocking = $state<BlockingOverview>({ rules: [], focusUntil: null, focusTask: null, breakUntil: null });
   /** Ticks every second, for the Focus countdown. */
   let nowSec = $state(Math.floor(Date.now() / 1000));
   const delta = $derived(formatDelta(dash.totalMinutes, dash.previousMinutes, shown));
@@ -100,7 +106,16 @@
     void load(period);
   });
 
+  async function loadActivities() {
+    try {
+      setActivities(await fetchActivities());
+    } catch (error) {
+      console.error('Activités indisponibles', error);
+    }
+  }
+
   onMount(() => {
+    void loadActivities();
     void refreshStatus();
     void loadBlocking();
     const data = setInterval(() => {
@@ -119,30 +134,71 @@
     document.addEventListener('visibilitychange', onVisible);
     let unlisten: (() => void) | undefined;
     void onAppBlocked(showPauseNotice).then((stop) => (unlisten = stop));
+    // Sent by the notification cards (see src-tauri/src/coach.rs).
+    const stops: (() => void)[] = [];
+    void onAppEvent<number>('open-summary', (weeksAgo) => {
+      summaryWeeks = weeksAgo;
+      summaryOpen = true;
+      play('open');
+    }).then((stop) => stops.push(stop));
+    void onAppEvent('tasks-changed', () => tasksRevision++).then((stop) => stops.push(stop));
+    void onAppEvent('focus-changed', () => void loadBlocking()).then((stop) => stops.push(stop));
+    // Online sync: changes from the account's other PCs refresh the screens.
+    const stopSync = startSync();
+    const onSynced = () => {
+      void loadActivities();
+      tasksRevision++;
+      void loadBlocking();
+      void load(period);
+    };
+    window.addEventListener('chronos-synced', onSynced);
+    stops.push(stopSync, () => window.removeEventListener('chronos-synced', onSynced));
     return () => {
       clearInterval(data);
       clearInterval(live);
       clearInterval(clock);
       document.removeEventListener('visibilitychange', onVisible);
       unlisten?.();
+      for (const stop of stops) stop();
     };
   });
 
   // ---- Focus (the session lives in the app: it keeps going when the window is closed)
   let focusSheetOpen = $state(false);
   let focusEndAnnounced = 0;
+  let breakEndAnnounced = 0;
   const focusLeft = $derived(
     blocking.focusUntil && blocking.focusUntil > nowSec ? blocking.focusUntil - nowSec : 0,
   );
-  const focusLabel = $derived(focusLeft > 0 ? `Focus · ${formatClock(focusLeft)}` : 'Mode Focus');
+  const breakLeft = $derived(
+    blocking.breakUntil && blocking.breakUntil > nowSec ? blocking.breakUntil - nowSec : 0,
+  );
+  const focusLabel = $derived(
+    focusLeft > 0 ? `Focus · ${formatClock(focusLeft)}` : breakLeft > 0 ? `${t('Pause')} · ${formatClock(breakLeft)}` : t('Mode Focus'),
+  );
+
+  // ---- Weekly summary, and tasks validated from a notification card
+  let summaryOpen = $state(false);
+  let summaryWeeks = $state(0);
+  let tasksRevision = $state(0);
+
+  function openSummary() {
+    summaryWeeks = 0;
+    summaryOpen = true;
+    play('open');
+  }
 
   function tick() {
     nowSec = Math.floor(Date.now() / 1000);
     const end = blocking.focusUntil;
+    // The app shows a notification card at the end (with its sound): just refresh.
     if (end && end <= nowSec && focusEndAnnounced !== end) {
       focusEndAnnounced = end;
-      play('success');
-      showToast('Session Focus terminée', 'check', 'var(--green)');
+      void loadBlocking();
+    }
+    const pause = blocking.breakUntil;
+    if (pause && pause <= nowSec && breakEndAnnounced !== pause) {
+      breakEndAnnounced = pause;
       void loadBlocking();
     }
   }
@@ -160,7 +216,20 @@
     try {
       const until = await startFocus(minutes);
       play('success');
-      showToast(`Focus jusqu'à ${formatClockTime(until)}`, 'check', 'var(--green)');
+      showToast(t("Focus jusqu'à {time}", { time: formatClockTime(until) }), 'check', 'var(--green)');
+    } catch (error) {
+      play('off');
+      showToast(String(error), 'close', 'var(--fg-2)');
+    }
+    await loadBlocking();
+  }
+
+  /** Pomodoro on a task: 25 minutes, then the app offers a 5-minute break. */
+  async function focusOnTask(task: Task) {
+    try {
+      await startFocus(25, task.id);
+      play('success');
+      showToast(t('Focus 25 min · {title}', { title: task.title }), 'bolt', 'var(--blue)');
     } catch (error) {
       play('off');
       showToast(String(error), 'close', 'var(--fg-2)');
@@ -205,7 +274,7 @@
     await saveRule(input);
     ruleSheetOpen = false;
     play('success');
-    showToast(editingRule ? 'Blocage modifié' : 'Blocage ajouté', 'check', 'var(--green)');
+    showToast(editingRule ? t('Blocage modifié') : t('Blocage ajouté'), 'check', 'var(--green)');
     await loadBlocking();
   }
 
@@ -214,7 +283,7 @@
     try {
       await deleteRule(rule.id);
       play('off');
-      showToast(`${rule.name} n'est plus bloqué`, 'unlock', 'var(--fg-2)');
+      showToast(t("{name} n'est plus bloqué", { name: rule.name }), 'unlock', 'var(--fg-2)');
     } catch (error) {
       showToast(String(error), 'close', 'var(--fg-2)');
     }
@@ -227,7 +296,7 @@
       await setRuleEnabled(rule.id, enabled);
       play(enabled ? 'on' : 'off');
       showToast(
-        enabled ? `Blocage de ${rule.name} activé` : `Blocage de ${rule.name} désactivé`,
+        enabled ? t('Blocage de {name} activé', { name: rule.name }) : t('Blocage de {name} désactivé', { name: rule.name }),
         enabled ? 'lock' : 'unlock',
         enabled ? 'var(--green)' : 'var(--fg-2)',
       );
@@ -262,7 +331,7 @@
     try {
       await snoozeRule(notice.ruleId, 5);
       play('success');
-      showToast(`${notice.name} débloqué pour 5 minutes`, 'unlock', 'var(--green)');
+      showToast(t('{name} débloqué pour 5 minutes', { name: notice.name }), 'unlock', 'var(--green)');
     } catch (error) {
       showToast(String(error), 'close', 'var(--fg-2)');
     }
@@ -295,7 +364,7 @@
     try {
       await saveCategory(item.id, category);
       play('success');
-      showToast(`${item.name} · ${CATEGORIES[category].label}`, 'check', CATEGORIES[category].color);
+      showToast(`${item.name} · ${categoryOf(category).label}`, 'check', categoryOf(category).color);
       revision += 1;
       void load(period);
       void loadBlocking();
@@ -315,9 +384,9 @@
     {#key view}
       <div in:fly={{ y: 12, duration: 450, easing: cubicOut }}>
         {#if view === 'dashboard'}
-          <Header bind:period {status} {focusLabel} focusRunning={focusLeft > 0} onfocus={onFocusClick} />
+          <Header bind:period {status} {focusLabel} focusRunning={focusLeft > 0} onfocus={onFocusClick} onsummary={openSummary} />
           <div class="grid">
-            <div class="span-5"><RingCard byCategory={dash.byCategory} {delta} /></div>
+            <div class="span-5"><RingCard byCategory={dash.byCategory} {delta} goal={shown === 'day' ? dash.goalMinutes : null} counted={dash.goalCountedMinutes} /></div>
             <div class="span-7"><RhythmCard {dash} period={shown} /></div>
             <div class="span-7"><TopList items={dash.top} onedit={editCategory} /></div>
             <div class="span-5"><BlockList rules={blocking.rules} onopen={openBlocks} ontoggle={toggleRule} /></div>
@@ -332,7 +401,14 @@
             onstopfocus={endFocusSession}
           />
         {:else if view === 'tasks'}
-          <TasksView />
+          <TasksView
+            focusTaskId={blocking.focusTask?.id ?? null}
+            {focusLeft}
+            {breakLeft}
+            reload={tasksRevision}
+            onfocus={focusOnTask}
+            onstopfocus={endFocusSession}
+          />
         {:else if view === 'history'}
           <HistoryView {revision} onedit={editCategory} />
         {:else}
@@ -343,6 +419,7 @@
   </main>
 </div>
 
+<SummarySheet bind:open={summaryOpen} bind:weeksAgo={summaryWeeks} />
 <FocusSheet bind:open={focusSheetOpen} count={blocking.rules.length} onstart={beginFocusSession} />
 <RuleSheet open={ruleSheetOpen} rule={editingRule} onsave={saveRuleInput} ondelete={removeRule} onclose={closeRuleSheet} />
 <CategorySheet item={editing} onpick={pickCategory} onclose={closeCategory} />

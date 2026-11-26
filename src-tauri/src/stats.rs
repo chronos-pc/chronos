@@ -1,7 +1,7 @@
 //! Turns sessions into what the dashboard shows, for today, this week or this month.
 //! Periods follow local time: days start at midnight, weeks on Monday.
 
-use crate::{categories, db};
+use crate::{activities, categories, db};
 use chrono::{Datelike, Days, Local, Months, NaiveDate, TimeDelta, TimeZone};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -15,12 +15,41 @@ pub enum Period {
     Month,
 }
 
-#[derive(Debug, Default, Serialize)]
-pub struct CategoryMinutes {
-    pub work: f64,
-    pub social: f64,
-    pub video: f64,
-    pub other: f64,
+/// Minutes per activity (its id → minutes), every activity listed.
+pub type CategoryMinutes = HashMap<String, f64>;
+
+/// The activities in display order, to sum time per activity and toward the goal.
+struct Activities {
+    ids: Vec<String>,
+    in_goal: Vec<bool>,
+    other: usize,
+}
+
+impl Activities {
+    fn load(conn: &Connection) -> rusqlite::Result<Self> {
+        let list = activities::list(conn)?;
+        let ids: Vec<String> = list.iter().map(|a| a.id.clone()).collect();
+        let other = ids.iter().position(|id| id == categories::OTHER).unwrap_or(0);
+        Ok(Self { in_goal: list.iter().map(|a| a.in_goal).collect(), ids, other })
+    }
+
+    /// Position of an activity; an unknown one counts as "other".
+    fn index(&self, id: &str) -> usize {
+        self.ids.iter().position(|known| known == id).unwrap_or(self.other)
+    }
+
+    fn of_app(&self, apps: &HashMap<i64, db::App>, id: i64) -> usize {
+        apps.get(&id).map_or(self.other, |app| self.index(&app.category))
+    }
+
+    fn minutes(&self, secs: &[i64]) -> CategoryMinutes {
+        self.ids.iter().cloned().zip(secs.iter().map(|s| minutes(*s))).collect()
+    }
+
+    /// Seconds that count toward the daily goal.
+    fn goal_secs(&self, secs: &[i64]) -> i64 {
+        secs.iter().zip(&self.in_goal).filter(|(_, counted)| **counted).map(|(s, _)| s).sum()
+    }
 }
 
 /// One bar of the rhythm chart (an hour of today, or a day of the week or month).
@@ -28,7 +57,7 @@ pub struct CategoryMinutes {
 pub struct Bucket {
     pub minutes: f64,
     /// Category with the most time in this bar.
-    pub category: Option<&'static str>,
+    pub category: Option<String>,
     /// Still to come.
     pub future: bool,
 }
@@ -62,6 +91,10 @@ pub struct Dashboard {
     pub apps_used: u32,
     /// This week: 7 days × 24 hours, levels 0 (nothing) to 4 (busy hour).
     pub heatmap: Vec<Vec<u8>>,
+    /// Daily goal set in Réglages (minutes of screen time a day), if any.
+    pub goal_minutes: Option<i64>,
+    /// Today's time that counts toward the goal (the activities chosen for it).
+    pub goal_counted_minutes: f64,
 }
 
 /// Every app and website used in a period, for the history page.
@@ -83,8 +116,9 @@ pub fn dashboard(conn: &Connection, period: Period) -> rusqlite::Result<Dashboar
     let start = edges[0];
 
     let apps = db::apps(conn)?;
+    let activities = Activities::load(conn)?;
     let sessions = db::sessions_between(conn, start, now_ts)?;
-    let summary = summarize(&sessions, &edges, now_ts, |id| category_index(&apps, id));
+    let summary = summarize(&sessions, &edges, now_ts, activities.ids.len(), |id| activities.of_app(&apps, id));
 
     let previous_end = previous_start + (now_ts - start);
     let previous_secs: i64 = db::sessions_between(conn, previous_start, previous_end)?
@@ -100,20 +134,19 @@ pub fn dashboard(conn: &Connection, period: Period) -> rusqlite::Result<Dashboar
             let total: i64 = secs.iter().sum();
             Bucket {
                 minutes: minutes(total),
-                category: (total > 0).then(|| categories::ALL[dominant(secs)]),
+                category: (total > 0).then(|| activities.ids[dominant(secs)].clone()),
                 future: edges[i] > now_ts,
             }
         })
         .collect();
 
     let top = ranked(conn, &apps, &summary.per_app, TOP_APPS);
-    let [work, social, video, other] = summary.by_category.map(minutes);
     let (rhythm_label, axis) = labels(period, edges.len() - 1);
 
     Ok(Dashboard {
         total_minutes: minutes(summary.by_category.iter().sum()),
         previous_minutes: minutes(previous_secs),
-        by_category: CategoryMinutes { work, social, video, other },
+        by_category: activities.minutes(&summary.by_category),
         rhythm_label,
         axis,
         rhythm,
@@ -122,6 +155,8 @@ pub fn dashboard(conn: &Connection, period: Period) -> rusqlite::Result<Dashboar
         switches: summary.switches,
         apps_used: summary.per_app.len() as u32,
         heatmap: heatmap(conn, monday(today), now_ts)?,
+        goal_minutes: daily_goal(conn)?,
+        goal_counted_minutes: minutes(today_goal_seconds(conn)?),
     })
 }
 
@@ -130,18 +165,169 @@ pub fn usage(conn: &Connection, period: Period) -> rusqlite::Result<Usage> {
     let now_ts = now.timestamp();
     let (edges, _) = period_edges(period, now.date_naive());
     let apps = db::apps(conn)?;
+    let activities = Activities::load(conn)?;
     let sessions = db::sessions_between(conn, edges[0], now_ts)?;
-    let summary = summarize(&sessions, &edges, now_ts, |id| category_index(&apps, id));
+    let summary = summarize(&sessions, &edges, now_ts, activities.ids.len(), |id| activities.of_app(&apps, id));
     Ok(Usage {
         total_minutes: minutes(summary.by_category.iter().sum()),
         items: ranked(conn, &apps, &summary.per_app, usize::MAX),
     })
 }
 
-fn category_index(apps: &HashMap<i64, db::App>, id: i64) -> usize {
-    apps.get(&id)
-        .map(|app| categories::index(&app.category))
-        .unwrap_or(3)
+/// Setting: daily goal in minutes of screen time (0 or missing: none).
+pub const GOAL_KEY: &str = "daily_goal_min";
+
+pub fn daily_goal(conn: &Connection) -> rusqlite::Result<Option<i64>> {
+    Ok(Some(db::int_setting(conn, GOAL_KEY)?).filter(|goal| *goal > 0))
+}
+
+/// Seconds of screen time on a day (up to now for today).
+pub fn day_seconds(conn: &Connection, day: NaiveDate) -> rusqlite::Result<i64> {
+    let start = local_ts(day, 0);
+    let end = day_end(day).min(Local::now().timestamp());
+    if end <= start {
+        return Ok(0);
+    }
+    Ok(db::sessions_between(conn, start, end)?
+        .iter()
+        .map(|s| overlap(s.start, s.end, start, end))
+        .sum())
+}
+
+/// Midnight at the end of a day (unix seconds).
+pub fn day_end(day: NaiveDate) -> i64 {
+    local_ts(day + Days::new(1), 0)
+}
+
+/// Seconds of screen time today that count toward the goal (up to now).
+pub fn today_goal_seconds(conn: &Connection) -> rusqlite::Result<i64> {
+    let now = Local::now();
+    let edges = [local_ts(now.date_naive(), 0), now.timestamp()];
+    let apps = db::apps(conn)?;
+    let activities = Activities::load(conn)?;
+    let sessions = db::sessions_between(conn, edges[0], edges[1])?;
+    let summary = summarize(&sessions, &edges, edges[1], activities.ids.len(), |id| activities.of_app(&apps, id));
+    Ok(activities.goal_secs(&summary.by_category))
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DayTotal {
+    pub minutes: f64,
+    /// Still to come.
+    pub future: bool,
+    /// Under the daily goal (`None`: no goal, or the day is not over).
+    pub goal_met: Option<bool>,
+    /// Minutes per activity, for the bar split by color.
+    pub by_category: CategoryMinutes,
+}
+
+/// "Bilan de la semaine".
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WeekSummary {
+    /// Monday 00:00 of the week (unix seconds).
+    pub start: i64,
+    /// The week is over (otherwise it is the current one).
+    pub finished: bool,
+    pub total_minutes: f64,
+    /// The previous week, over the same stretch when this one is not over.
+    pub previous_minutes: f64,
+    /// Per day elapsed.
+    pub average_minutes: f64,
+    pub days: Vec<DayTotal>,
+    pub by_category: CategoryMinutes,
+    pub top: Vec<TopApp>,
+    pub focus_sessions: i64,
+    pub focus_minutes: f64,
+    pub tasks_done: i64,
+    pub goal_minutes: Option<i64>,
+    /// Days over that stayed under the goal.
+    pub goal_days: i64,
+    /// Days over, to compare `goal_days` with.
+    pub days_over: i64,
+    /// Something was recorded before this week: the summary can go one week back.
+    pub has_earlier: bool,
+}
+
+/// The week `weeks_ago` weeks before the current one (0: this week).
+pub fn week_summary(conn: &Connection, weeks_ago: u64) -> rusqlite::Result<WeekSummary> {
+    let now = Local::now();
+    let now_ts = now.timestamp();
+    let today = now.date_naive();
+    let first = monday(today) - Days::new(7 * weeks_ago);
+    let edges: Vec<i64> = (0..=7).map(|day| local_ts(first + Days::new(day), 0)).collect();
+    let (start, end) = (edges[0], edges[7]);
+    let finished = end <= now_ts;
+    let until = now_ts.min(end);
+
+    let apps = db::apps(conn)?;
+    let activities = Activities::load(conn)?;
+    let sessions = db::sessions_between(conn, start, until)?;
+    let summary = summarize(&sessions, &edges, now_ts, activities.ids.len(), |id| activities.of_app(&apps, id));
+    let total: i64 = summary.by_category.iter().sum();
+
+    let previous_start = local_ts(first - Days::new(7), 0);
+    let previous_end = previous_start + (until - start);
+    let previous: i64 = db::sessions_between(conn, previous_start, previous_end)?
+        .iter()
+        .map(|s| overlap(s.start, s.end, previous_start, previous_end))
+        .sum();
+
+    let goal = daily_goal(conn)?;
+    let mut goal_days = 0;
+    let mut days_over = 0;
+    let days = (0..7)
+        .map(|day| {
+            let secs: i64 = summary.buckets[day].iter().sum();
+            let over = edges[day + 1] <= now_ts;
+            if over {
+                days_over += 1;
+            }
+            // Only the activities chosen for the goal count against it.
+            let counted = activities.goal_secs(&summary.buckets[day]);
+            let goal_met = goal.filter(|_| over).map(|goal| counted <= goal * 60);
+            if goal_met == Some(true) {
+                goal_days += 1;
+            }
+            DayTotal {
+                minutes: minutes(secs),
+                future: edges[day] > now_ts,
+                goal_met,
+                by_category: activities.minutes(&summary.buckets[day]),
+            }
+        })
+        .collect::<Vec<_>>();
+    let elapsed = days.iter().filter(|day| !day.future).count().max(1);
+
+    let (focus_sessions, focus_secs) = db::focus_between(conn, start, until)?;
+    let tasks_done: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM tasks WHERE done >= ?1 AND done < ?2",
+        [start, end],
+        |row| row.get(0),
+    )?;
+    let has_earlier: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sessions WHERE started < ?1)",
+        [start],
+        |row| row.get(0),
+    )?;
+    Ok(WeekSummary {
+        start,
+        finished,
+        total_minutes: minutes(total),
+        previous_minutes: minutes(previous),
+        average_minutes: minutes(total) / elapsed as f64,
+        days,
+        by_category: activities.minutes(&summary.by_category),
+        top: ranked(conn, &apps, &summary.per_app, 3),
+        focus_sessions,
+        focus_minutes: minutes(focus_secs),
+        tasks_done,
+        goal_minutes: goal,
+        goal_days,
+        days_over,
+        has_earlier,
+    })
 }
 
 /// Apps and websites by time spent, most used first, with their icons.
@@ -173,8 +359,8 @@ fn ranked(
 /// Seconds of use split by category, by bucket and by app.
 #[derive(Debug)]
 struct Summary {
-    by_category: [i64; 4],
-    buckets: Vec<[i64; 4]>,
+    by_category: Vec<i64>,
+    buckets: Vec<Vec<i64>>,
     per_app: HashMap<i64, i64>,
     longest: i64,
     switches: u32,
@@ -185,13 +371,14 @@ fn summarize(
     sessions: &[db::Session],
     edges: &[i64],
     now: i64,
+    activity_count: usize,
     category_of: impl Fn(i64) -> usize,
 ) -> Summary {
     let start = edges[0];
     let end = now.min(edges[edges.len() - 1]);
     let mut summary = Summary {
-        by_category: [0; 4],
-        buckets: vec![[0; 4]; edges.len() - 1],
+        by_category: vec![0; activity_count.max(1)],
+        buckets: vec![vec![0; activity_count.max(1)]; edges.len() - 1],
         per_app: HashMap::new(),
         longest: 0,
         switches: 0,
@@ -222,8 +409,8 @@ fn overlap(a: i64, b: i64, c: i64, d: i64) -> i64 {
     (b.min(d) - a.max(c)).max(0)
 }
 
-fn dominant(secs: &[i64; 4]) -> usize {
-    (0..4).max_by_key(|&i| (secs[i], std::cmp::Reverse(i))).unwrap_or(3)
+fn dominant(secs: &[i64]) -> usize {
+    (0..secs.len()).max_by_key(|&i| (secs[i], std::cmp::Reverse(i))).unwrap_or(0)
 }
 
 fn minutes(secs: i64) -> f64 {
@@ -253,14 +440,18 @@ fn period_edges(period: Period, today: NaiveDate) -> (Vec<i64>, i64) {
 }
 
 fn labels(period: Period, buckets: usize) -> (String, Vec<String>) {
+    let english = crate::i18n::english();
+    let per_day = if english { "per day" } else { "par jour" };
     match period {
+        Period::Day if english => ("per hour".into(), ["12 AM", "6 AM", "12 PM", "6 PM", "11 PM"].map(String::from).to_vec()),
         Period::Day => (
             "par heure".into(),
             ["0 h", "6 h", "12 h", "18 h", "23 h"].map(String::from).to_vec(),
         ),
-        Period::Week => ("par jour".into(), WEEKDAYS.map(String::from).to_vec()),
+        Period::Week if english => (per_day.into(), ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(String::from).to_vec()),
+        Period::Week => (per_day.into(), WEEKDAYS.map(String::from).to_vec()),
         Period::Month => (
-            "par jour".into(),
+            per_day.into(),
             vec!["1".into(), "8".into(), "15".into(), "22".into(), buckets.to_string()],
         ),
     }
@@ -358,9 +549,9 @@ mod tests {
             Session { app_id: 2, start: 4200, end: 4800 },
             Session { app_id: 1, start: 9000, end: 20000 },
         ];
-        let s = summarize(&sessions, &edges, 10000, |id| if id == 1 { 0 } else { 1 });
-        assert_eq!(s.buckets, vec![[600, 0, 0, 0], [600, 600, 0, 0], [1000, 0, 0, 0]]);
-        assert_eq!(s.by_category, [2200, 600, 0, 0]);
+        let s = summarize(&sessions, &edges, 10000, 4, |id| if id == 1 { 0 } else { 1 });
+        assert_eq!(s.buckets, vec![vec![600, 0, 0, 0], vec![600, 600, 0, 0], vec![1000, 0, 0, 0]]);
+        assert_eq!(s.by_category, vec![2200, 600, 0, 0]);
         assert_eq!(s.per_app[&1], 2200);
         assert_eq!(s.longest, 1200);
         assert_eq!(s.switches, 2);

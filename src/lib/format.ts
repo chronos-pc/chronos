@@ -1,13 +1,15 @@
+import { dateLocale, locale, t } from './i18n.svelte';
 import type { BlockRule, Delta, Period } from './types';
 
-/** 252 → "4 h 12", 48 → "48 min", 120 → "2 h", 0.4 → "< 1 min". */
+/** 252 → "4 h 12" ("4h 12" in English), 48 → "48 min", 120 → "2 h", 0.4 → "< 1 min". */
 export function formatMinutes(value: number): string {
   if (value > 0 && value < 1) return '< 1 min';
   const minutes = Math.round(value);
   if (minutes < 60) return `${minutes} min`;
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
-  return rest ? `${hours} h ${String(rest).padStart(2, '0')}` : `${hours} h`;
+  const h = locale.lang === 'en' ? 'h' : ' h';
+  return rest ? `${hours}${h} ${String(rest).padStart(2, '0')}` : `${hours}${h}`;
 }
 
 /** 3599 → "59:59", 5400 → "1:30:00" */
@@ -21,7 +23,7 @@ export function formatClock(seconds: number): string {
 
 /** "Mardi 24 novembre" */
 export function formatToday(date = new Date()): string {
-  const text = new Intl.DateTimeFormat('fr-FR', {
+  const text = new Intl.DateTimeFormat(dateLocale(), {
     weekday: 'long',
     day: 'numeric',
     month: 'long',
@@ -29,10 +31,15 @@ export function formatToday(date = new Date()): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-/** Minute of the day → "9 h", "18 h 30". */
+/** Minute of the day → "9 h", "18 h 30" ("9 AM", "6:30 PM" in English). */
 export function formatTimeOfDay(minute: number): string {
   const h = Math.floor(minute / 60) % 24;
   const m = minute % 60;
+  if (locale.lang === 'en') {
+    const hour = ((h + 11) % 12) + 1;
+    const half = h < 12 ? 'AM' : 'PM';
+    return m ? `${hour}:${String(m).padStart(2, '0')} ${half}` : `${hour} ${half}`;
+  }
   return m ? `${h} h ${String(m).padStart(2, '0')}` : `${h} h`;
 }
 
@@ -52,44 +59,74 @@ export function startOfDay(unixSeconds: number): number {
 /** When a task was done: "à 14 h 05" today, "hier", then "lun. 24 nov.". */
 export function formatDoneAt(unixSeconds: number, now = Date.now() / 1000): string {
   const days = Math.round((startOfDay(now) - startOfDay(unixSeconds)) / 86_400);
-  if (days <= 0) return `à ${formatClockTime(unixSeconds)}`;
-  if (days === 1) return 'hier';
-  return new Intl.DateTimeFormat('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' }).format(
+  if (days <= 0) return t('à {time}', { time: formatClockTime(unixSeconds) });
+  if (days === 1) return t('hier');
+  return new Intl.DateTimeFormat(dateLocale(), { weekday: 'short', day: 'numeric', month: 'short' }).format(
     new Date(unixSeconds * 1000),
   );
 }
 
-export const DAY_NAMES = ['lun', 'mar', 'mer', 'jeu', 'ven', 'sam', 'dim'];
+const FRENCH_DAYS = ['lun', 'mar', 'mer', 'jeu', 'ven', 'sam', 'dim'];
+const ENGLISH_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+/** Day initials, Monday first: L M M J V S D / M T W T F S S. */
+export function dayLetters(): string[] {
+  return locale.lang === 'en' ? ['M', 'T', 'W', 'T', 'F', 'S', 'S'] : ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
+}
+
+/** Full day names, Monday first. */
+export function dayLongNames(): string[] {
+  return locale.lang === 'en'
+    ? ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+    : ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'];
+}
+
+/** An hour of the day as a short label: "18 h" / "6 PM". */
+export function formatHour(hour: number): string {
+  return formatTimeOfDay(hour * 60);
+}
+
+/** Short day names, Monday first. */
+export function dayNames(): string[] {
+  return locale.lang === 'en' ? ENGLISH_DAYS : FRENCH_DAYS;
+}
 
 /** Days bitmask (Monday = 1 … Sunday = 64) → "tous les jours", "en semaine", "lun, mer". */
 export function formatDays(days: number): string {
-  if (days === 127) return 'tous les jours';
-  if (days === 31) return 'en semaine';
-  if (days === 96) return 'le week-end';
-  return DAY_NAMES.filter((_, i) => days & (1 << i)).join(', ');
+  if (days === 127) return t('tous les jours');
+  if (days === 31) return t('en semaine');
+  if (days === 96) return t('le week-end');
+  return dayNames()
+    .filter((_, i) => days & (1 << i))
+    .join(', ');
 }
 
 /** What a rule does, in a few words. */
 export function describeRule(rule: Pick<BlockRule, 'mode' | 'startMin' | 'endMin' | 'days' | 'quotaMin'>): string {
   switch (rule.mode) {
     case 'always':
-      return 'Toute la journée';
+      return t('Toute la journée');
     case 'schedule':
       return rule.startMin === rule.endMin
-        ? `Toute la journée · ${formatDays(rule.days)}`
+        ? `${t('Toute la journée')} · ${formatDays(rule.days)}`
         : `${formatTimeOfDay(rule.startMin)} → ${formatTimeOfDay(rule.endMin)} · ${formatDays(rule.days)}`;
     case 'quota':
-      return `${formatMinutes(rule.quotaMin)} par jour · ${formatDays(rule.days)}`;
+      return `${t('{time} par jour', { time: formatMinutes(rule.quotaMin) })} · ${formatDays(rule.days)}`;
+    case 'remind':
+      return `${t('Rappel toutes les {time}', { time: formatMinutes(rule.quotaMin) })} · ${formatDays(rule.days)}`;
   }
 }
 
 /** Where a rule stands right now, or an empty string. */
 export function ruleStatus(rule: BlockRule): string {
-  if (rule.snoozedUntil) return `Débloqué jusqu'à ${formatClockTime(rule.snoozedUntil)}`;
+  if (rule.snoozedUntil) return t("Débloqué jusqu'à {time}", { time: formatClockTime(rule.snoozedUntil) });
   if (rule.active && rule.reason) return rule.reason;
-  if (!rule.enabled) return 'Désactivé';
-  if (rule.mode === 'quota') return `${formatMinutes(rule.usedMinutes)} sur ${formatMinutes(rule.quotaMin)} aujourd'hui`;
-  return 'Pas en pause pour le moment';
+  if (!rule.enabled) return t('Désactivé');
+  if (rule.mode === 'quota') {
+    return t("{used} sur {quota} aujourd'hui", { used: formatMinutes(rule.usedMinutes), quota: formatMinutes(rule.quotaMin) });
+  }
+  if (rule.mode === 'remind') return t("Une pause proposée après {time} d'affilée", { time: formatMinutes(rule.quotaMin) });
+  return t('Pas en pause pour le moment');
 }
 
 const COMPARED_TO: Record<Period, string> = {
@@ -102,11 +139,11 @@ const COMPARED_TO: Record<Period, string> = {
 export function formatDelta(total: number, previous: number, period: Period): Delta | null {
   if (previous < 1) return null;
   const diff = Math.round(total - previous);
-  if (diff === 0) return { text: 'Stable', good: true, title: `Autant ${COMPARED_TO[period]}` };
+  if (diff === 0) return { text: t('Stable'), good: true, title: t('Autant {when}', { when: t(COMPARED_TO[period]) }) };
   const amount = formatMinutes(Math.abs(diff));
   return {
     text: `${diff < 0 ? '−' : '+'}${amount}`,
     good: diff < 0,
-    title: `${amount} de ${diff < 0 ? 'moins' : 'plus'} ${COMPARED_TO[period]}`,
+    title: t(diff < 0 ? '{time} de moins {when}' : '{time} de plus {when}', { time: amount, when: t(COMPARED_TO[period]) }),
   };
 }

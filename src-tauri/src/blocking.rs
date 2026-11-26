@@ -3,25 +3,32 @@
 //! A rule pauses one app or website:
 //! - "always": all the time;
 //! - "schedule": between two times on the chosen days (a window may span midnight);
-//! - "quota": once the time spent today reaches the allowed minutes, on the chosen days.
+//! - "quota": once the time spent today reaches the allowed minutes, on the chosen days;
+//! - "remind": never pauses; the coach suggests a break every N minutes in a row on it.
 //!
 //! The Focus mode pauses the target of every rule, enabled or not, until it ends.
 //! Blocking stays easy to lift ("facile"): "Débloquer 5 min" snoozes one rule, even
 //! during Focus, and any rule can be switched off.
 
 use crate::installed::InstalledApp;
+use crate::i18n::{clock, duration, tr};
 use crate::{categories, db, identity, stats};
 use chrono::{DateTime, Datelike, Days, Local, NaiveDate, TimeZone, Timelike};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 pub const ALWAYS: &str = "always";
 pub const SCHEDULE: &str = "schedule";
 pub const QUOTA: &str = "quota";
+pub const REMIND: &str = "remind";
+/// A pause reminder comes every 5 minutes to 4 hours of use in a row.
+pub const REMIND_RANGE: std::ops::RangeInclusive<i64> = 5..=240;
 const MINUTES_PER_DAY: i64 = 24 * 60;
 /// How long "Débloquer" lifts a block, at most.
 pub const MAX_SNOOZE_MIN: i64 = 60;
+/// Setting: end of the break after a Focus session on a task (unix seconds).
+pub const BREAK_KEY: &str = "break_until";
 /// How long a Focus session can last, at most (8 h).
 pub const MAX_FOCUS_MIN: i64 = 8 * 60;
 
@@ -54,7 +61,7 @@ pub fn evaluate(rule: &db::Rule, now: &Now) -> Option<(String, Option<i64>)> {
     }
     if now.focus_until > ts {
         return Some((
-            format!("Mode Focus jusqu'à {}", clock(now.focus_until)),
+            format!("{} {}", tr("Mode Focus jusqu'à", "Focus mode until"), clock(now.focus_until)),
             Some(now.focus_until),
         ));
     }
@@ -63,7 +70,7 @@ pub fn evaluate(rule: &db::Rule, now: &Now) -> Option<(String, Option<i64>)> {
     }
     let today = now.time.date_naive();
     match rule.mode.as_str() {
-        ALWAYS => Some(("En pause toute la journée".to_string(), None)),
+        ALWAYS => Some((tr("En pause toute la journée", "Paused all day").to_string(), None)),
         SCHEDULE => {
             let minute = i64::from(now.time.hour() * 60 + now.time.minute());
             let (start, end) = (rule.start_min, rule.end_min);
@@ -83,13 +90,17 @@ pub fn evaluate(rule: &db::Rule, now: &Now) -> Option<(String, Option<i64>)> {
                 // Same start and end: the whole day.
                 on_day(rule.days, today).then(|| local_ts(today + Days::new(1), 0))
             };
-            until.map(|until| (format!("En pause jusqu'à {}", clock(until)), Some(until)))
+            until.map(|until| (format!("{} {}", tr("En pause jusqu'à", "Paused until"), clock(until)), Some(until)))
         }
         QUOTA => {
             let used = now.used_today.get(&rule.app_id).copied().unwrap_or(0);
             (on_day(rule.days, today) && used >= rule.quota_min * 60).then(|| {
                 (
-                    format!("Quota de {} atteint pour aujourd'hui", duration(rule.quota_min)),
+                    if crate::i18n::english() {
+                        format!("Daily limit of {} reached", duration(rule.quota_min))
+                    } else {
+                        format!("Quota de {} atteint pour aujourd'hui", duration(rule.quota_min))
+                    },
                     Some(local_ts(today + Days::new(1), 0)),
                 )
             })
@@ -206,6 +217,16 @@ pub struct Overview {
     pub rules: Vec<RuleView>,
     /// End of the Focus session, if one is running.
     pub focus_until: Option<i64>,
+    /// The task worked on during this Focus session.
+    pub focus_task: Option<FocusTask>,
+    /// End of the break that follows a Focus session on a task.
+    pub break_until: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FocusTask {
+    pub id: i64,
+    pub title: String,
 }
 
 pub fn overview(conn: &Connection) -> rusqlite::Result<Overview> {
@@ -248,9 +269,19 @@ pub fn overview(conn: &Connection) -> rusqlite::Result<Overview> {
             })
         })
         .collect();
+    let focus_task = match db::focus_task(conn, ts)? {
+        Some(id) if focus_until > ts => conn
+            .query_row("SELECT title FROM tasks WHERE id = ?1", [id], |row| row.get(0))
+            .optional()?
+            .map(|title| FocusTask { id, title }),
+        _ => None,
+    };
+    let break_until = db::int_setting(conn, BREAK_KEY)?;
     Ok(Overview {
         rules,
         focus_until: (focus_until > ts).then_some(focus_until),
+        focus_task,
+        break_until: (break_until > ts && focus_until <= ts).then_some(break_until),
     })
 }
 
@@ -360,7 +391,7 @@ pub struct RuleInput {
 
 /// Checks and stores a rule. Errors are sentences for the user.
 pub fn save(conn: &Connection, input: RuleInput, installed: &[InstalledApp]) -> Result<i64, String> {
-    if ![ALWAYS, SCHEDULE, QUOTA].contains(&input.mode.as_str()) {
+    if ![ALWAYS, SCHEDULE, QUOTA, REMIND].contains(&input.mode.as_str()) {
         return Err("Mode de blocage inconnu".into());
     }
     if !(1..=127).contains(&input.days) {
@@ -372,6 +403,9 @@ pub fn save(conn: &Connection, input: RuleInput, installed: &[InstalledApp]) -> 
     }
     if input.mode == QUOTA && !(1..=MINUTES_PER_DAY).contains(&input.quota_min) {
         return Err("Choisis un quota entre 1 minute et 24 heures".into());
+    }
+    if input.mode == REMIND && !REMIND_RANGE.contains(&input.quota_min) {
+        return Err("Choisis un rappel entre 5 minutes et 4 heures".into());
     }
     let app_id = if let Some(domain) = input.domain.as_deref() {
         let domain = categories::clean_domain(domain)
@@ -455,22 +489,6 @@ fn local_ts(date: NaiveDate, minute_of_day: i64) -> i64 {
 }
 
 /// 1764079200 → "18 h", or "18 h 30".
-fn clock(ts: i64) -> String {
-    match Local.timestamp_opt(ts, 0).single() {
-        Some(time) if time.minute() == 0 => format!("{} h", time.hour()),
-        Some(time) => format!("{} h {:02}", time.hour(), time.minute()),
-        None => String::new(),
-    }
-}
-
-/// 30 → "30 min", 90 → "1 h 30", 120 → "2 h".
-fn duration(minutes: i64) -> String {
-    match (minutes / 60, minutes % 60) {
-        (0, m) => format!("{m} min"),
-        (h, 0) => format!("{h} h"),
-        (h, m) => format!("{h} h {m:02}"),
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -559,13 +577,6 @@ mod tests {
         assert_eq!(evaluate(&off, &now).unwrap().0, "Mode Focus jusqu'à 16 h 30");
         off.snooze_until = at(15, 5).timestamp();
         assert!(evaluate(&off, &now).is_none());
-    }
-
-    #[test]
-    fn durations_read_naturally() {
-        assert_eq!(duration(30), "30 min");
-        assert_eq!(duration(60), "1 h");
-        assert_eq!(duration(90), "1 h 30");
     }
 
     #[test]

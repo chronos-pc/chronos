@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Chronos",
-  "version": "0.4.0",
+  "version": "0.6.0",
   "identifier": "com.tempsecran.desktop",
   "build": {
     "frontendDist": "../dist",
@@ -26,7 +26,8 @@
         "decorations": false,
         "shadow": true,
         "theme": "Dark",
-        "backgroundColor": "#07070A"
+        "backgroundColor": "#07070A",
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required"
       }
     ],
     "security": {
@@ -36,6 +37,10 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "resources": {
+      "../extension/firefox/": "extensions/firefox/",
+      "../extension/chromium/": "extensions/chromium/"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

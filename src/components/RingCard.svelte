@@ -1,13 +1,26 @@
 <script lang="ts">
+  import { t } from '../lib/i18n.svelte';
   import { onMount } from 'svelte';
   import { Tween } from 'svelte/motion';
   import { cubicOut } from 'svelte/easing';
   import { spotlight } from '../lib/actions';
-  import { CATEGORIES, CATEGORY_ORDER, type CategoryId } from '../lib/categories';
+  import { categoryList, type CategoryId } from '../lib/categories.svelte';
   import { formatMinutes } from '../lib/format';
   import type { Delta } from '../lib/types';
 
-  let { byCategory, delta }: { byCategory: Record<CategoryId, number>; delta: Delta | null } = $props();
+  let {
+    byCategory,
+    delta,
+    goal = null,
+    counted = 0,
+  }: {
+    byCategory: Record<CategoryId, number>;
+    delta: Delta | null;
+    /** Daily goal in minutes, shown under the legend (today only). */
+    goal?: number | null;
+    /** Today's minutes that count toward the goal. */
+    counted?: number;
+  } = $props();
 
   const RADIUS = 78;
   const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
@@ -23,20 +36,26 @@
     requestAnimationFrame(() => (ready = true));
   });
 
-  const sum = $derived(CATEGORY_ORDER.reduce((acc, id) => acc + byCategory[id], 0));
+  const list = $derived(categoryList());
+  const sum = $derived(list.reduce((acc, c) => acc + (byCategory[c.id] ?? 0), 0));
+  /** Activities left out of the goal, named under it. */
+  const outOfGoal = $derived(list.filter((c) => !c.inGoal).map((c) => c.label));
 
   const total = new Tween(0, { duration: 1000, easing: cubicOut });
   $effect(() => {
     total.target = sum;
   });
 
+  const goalShare = $derived(goal ? Math.min(1, counted / goal) : 0);
+  const over = $derived(goal ? counted - goal : 0);
+
   const arcs = $derived.by(() => {
     let start = 0;
-    return CATEGORY_ORDER.map((id) => {
-      const share = ready && sum > 0 ? (byCategory[id] / sum) * CIRCUMFERENCE : 0;
+    return list.map(({ id, color }) => {
+      const share = ready && sum > 0 ? ((byCategory[id] ?? 0) / sum) * CIRCUMFERENCE : 0;
       const arc = {
         id,
-        color: CATEGORIES[id].color,
+        color,
         visible: share > 0,
         length: Math.max(0.001, share - CUT),
         offset: -(start + CUT / 2),
@@ -48,7 +67,7 @@
 </script>
 
 <section class="card glass spot" use:spotlight>
-  <h2 class="card-title">Temps d'écran</h2>
+  <h2 class="card-title">{t("Temps d'écran")}</h2>
   <div class="layout">
     <div class="ring">
       <svg viewBox="0 0 200 200" aria-hidden="true">
@@ -74,19 +93,79 @@
         {/if}
       </div>
     </div>
+    <div class="side">
     <ul class="legend">
-      {#each CATEGORY_ORDER as id (id)}
+      {#each list as category (category.id)}
         <li>
-          <span class="dot" style:background={CATEGORIES[id].color} style:color={CATEGORIES[id].color}></span>
-          <span>{CATEGORIES[id].label}</span>
-          <span class="value">{formatMinutes(byCategory[id])}</span>
+          <span class="dot" style:background={category.color} style:color={category.color}></span>
+          <span>{category.label}</span>
+          <span class="value">{formatMinutes(byCategory[category.id] ?? 0)}</span>
         </li>
       {/each}
     </ul>
+    {#if goal}
+      <div class="goal" class:over={over > 0}>
+        <div class="goal-line">
+          <span>
+            {t('Objectif {time}', { time: formatMinutes(goal) })}{#if outOfGoal.length}<em> · {t('hors {names}', { names: outOfGoal.join(', ') })}</em>{/if}
+          </span>
+          <span class="value">
+            {over > 0 ? t('dépassé de {time}', { time: formatMinutes(over) }) : t('reste {time}', { time: formatMinutes(goal - counted) })}
+          </span>
+        </div>
+        <div class="bar"><i style:transform="scaleX({ready ? goalShare : 0})"></i></div>
+      </div>
+    {/if}
+    </div>
   </div>
 </section>
 
 <style>
+  .side {
+    flex: 1;
+    min-width: 180px;
+  }
+  .goal {
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 0.5px solid var(--line);
+    font-size: var(--fs-label);
+    color: var(--fg-2);
+  }
+  .goal-line {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 8px;
+  }
+  .goal .value {
+    color: var(--fg);
+    font-weight: 500;
+  }
+  .goal em {
+    font-style: normal;
+    color: var(--fg-3);
+  }
+  .goal.over .value {
+    color: var(--red);
+  }
+  .bar {
+    height: 6px;
+    border-radius: 3px;
+    background: var(--track);
+    overflow: hidden;
+  }
+  .bar i {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--green);
+    transform-origin: left;
+    transition: transform var(--dur-slow) var(--ease), background 0.4s;
+  }
+  .goal.over .bar i {
+    background: var(--red);
+  }
   .layout {
     display: flex;
     flex-wrap: wrap;

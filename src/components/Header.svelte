@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../lib/i18n.svelte';
   import Icon from './Icon.svelte';
   import Segmented from './Segmented.svelte';
   import { isPreview } from '../lib/api';
@@ -14,35 +15,37 @@
     focusLabel,
     focusRunning,
     onfocus,
+    onsummary,
   }: {
     period?: Period;
     status: TrackerStatus;
     focusLabel: string;
     focusRunning: boolean;
     onfocus: () => void;
+    onsummary: () => void;
   } = $props();
 
   const today = formatToday();
   const live = $derived(describe(status));
 
   function describe(current: TrackerStatus): { text: string; on: boolean } {
-    if (isPreview) return { text: "Données d'exemple · aperçu dans le navigateur", on: false };
+    if (isPreview) return { text: t("Données d'exemple · aperçu dans le navigateur"), on: false };
     switch (current.state) {
       case 'active':
-        return { text: current.app ? `Suivi actif · ${current.app}` : 'Suivi actif', on: true };
+        return { text: current.app ? `${t('Suivi actif')} · ${current.app}` : t('Suivi actif'), on: true };
       case 'idle':
-        return { text: 'En veille · aucune activité depuis 3 min', on: false };
+        return { text: t('En veille · aucune activité depuis 3 min'), on: false };
       case 'locked':
-        return { text: 'En veille · session verrouillée', on: false };
+        return { text: t('En veille · session verrouillée'), on: false };
       default:
-        return { text: 'Démarrage du suivi…', on: false };
+        return { text: t('Démarrage du suivi…'), on: false };
     }
   }
 
   function toggleSound() {
     toggleMute();
     const on = prefs.volume > 0;
-    showToast(on ? `Sons activés · ${prefs.volume} %` : 'Sons coupés', on ? 'sound' : 'mute', 'var(--blue)');
+    showToast(on ? t('Sons activés · {n} %', { n: prefs.volume }) : t('Sons coupés'), on ? 'sound' : 'mute', 'var(--blue)');
   }
 </script>
 
@@ -57,11 +60,14 @@
     <Segmented bind:value={period} options={PERIODS} />
     <button
       class="icon-button glass"
-      aria-label={prefs.volume > 0 ? 'Couper les sons' : 'Activer les sons'}
-      title={prefs.volume > 0 ? 'Couper les sons' : 'Activer les sons'}
+      aria-label={prefs.volume > 0 ? t('Couper les sons') : t('Activer les sons')}
+      title={prefs.volume > 0 ? t('Couper les sons') : t('Activer les sons')}
       onclick={toggleSound}
     >
       <Icon name={prefs.volume > 0 ? 'sound' : 'mute'} size={19} />
+    </button>
+    <button class="icon-button glass" aria-label={t('Bilan de la semaine')} title={t('Bilan de la semaine')} onclick={onsummary}>
+      <Icon name="bars" size={19} />
     </button>
     <button class="cta" class:running={focusRunning} onclick={onfocus}>
       <Icon name="bolt" size={16} />

@@ -45,10 +45,11 @@
   --halo-1: #8e8e93;
   --halo-2: #e5e5ea;
   --halo-3: #48484a;
-  --cat-work: #f5f5f7;
-  --cat-social: #c7c7cc;
-  --cat-video: #98989d;
-  --cat-other: #6c6c70;
+  /* Four clearly separate grey levels: without hue, lightness alone tells them apart. */
+  --cat-work: #ffffff;
+  --cat-social: #a9a9ae;
+  --cat-video: #6a6a70;
+  --cat-other: #3f3f44;
   --tile-work: #2c2c2e;
   --tile-social: #262628;
   --tile-video: #212123;

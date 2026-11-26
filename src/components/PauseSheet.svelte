@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../lib/i18n.svelte';
   import { fade } from 'svelte/transition';
   import AppIcon from './AppIcon.svelte';
   import { sheetIn, sheetOut } from '../lib/transitions';
@@ -31,12 +32,12 @@
       <div class="icon">
         <AppIcon category={notice.category} src={notice.icon} name={notice.name} />
       </div>
-      <h3 id="pause-title">{notice.name} est en pause</h3>
+      <h3 id="pause-title">{t('{name} est en pause', { name: notice.name })}</h3>
       <p class="reason">{notice.reason}</p>
-      <p class="note">Le logiciel a été fermé. Tu peux le rouvrir en levant la pause un moment.</p>
+      <p class="note">{t('Le logiciel a été fermé. Tu peux le rouvrir en levant la pause un moment.')}</p>
       <div class="actions">
-        <button class="ghost" onclick={() => onsnooze(notice)}>Débloquer 5 min</button>
-        <button class="go" onclick={onclose}>OK</button>
+        <button class="ghost" onclick={() => onsnooze(notice)}>{t('Débloquer 5 min')}</button>
+        <button class="go" onclick={onclose}>{t('OK')}</button>
       </div>
     </div>
   </div>

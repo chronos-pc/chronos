@@ -23,6 +23,13 @@ export const ICONS = {
   minimize: '<path d="M5 12h14"/>',
   maximize: '<rect x="5" y="5" width="14" height="14" rx="2.5"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  target: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1"/>',
+  coffee: '<path d="M4.5 9.5h11v4a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5z"/><path d="M15.5 11h1.25a2.25 2.25 0 0 1 0 4.5H15"/><path d="M8.5 3.5c-.7 1 .7 2 0 3M12 3.5c-.7 1 .7 2 0 3"/>',
+  pencil: '<path d="M4 20h4L19.5 8.5a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
+  bars: '<path d="M5 20v-7M12 20V5M19 20v-10"/>',
+  back: '<path d="M14.5 5.5L8 12l6.5 6.5"/>',
+  forward: '<path d="M9.5 5.5L16 12l-6.5 6.5"/>',
+  focus: '<circle cx="12" cy="12" r="8.5"/><path d="M10 8.8l5 3.2-5 3.2z"/>',
 } as const;
 
 export type IconName = keyof typeof ICONS;

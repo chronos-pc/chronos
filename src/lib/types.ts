@@ -1,4 +1,4 @@
-import type { CategoryId } from './categories';
+import type { CategoryId } from './categories.svelte';
 
 export type Period = 'day' | 'week' | 'month';
 
@@ -37,6 +37,10 @@ export interface Dashboard {
   appsUsed: number;
   /** This week: 7 days × 24 hours, levels 0 (nothing) to 4 (busy hour). */
   heatmap: number[][];
+  /** Daily goal (minutes of screen time a day), if one is set. */
+  goalMinutes: number | null;
+  /** Today's time that counts toward the goal (the activities chosen for it). */
+  goalCountedMinutes: number;
 }
 
 /** What the `get_usage` command returns: everything used in a period. */
@@ -53,7 +57,8 @@ export interface TrackerStatus {
   app: string | null;
 }
 
-export type BlockMode = 'always' | 'schedule' | 'quota';
+/** `remind` never pauses: a reminder comes every `quotaMin` minutes in a row on the target. */
+export type BlockMode = 'always' | 'schedule' | 'quota' | 'remind';
 
 /** A block rule, as `get_blocking` returns it (see src-tauri/src/blocking.rs). */
 export interface BlockRule {
@@ -85,6 +90,10 @@ export interface BlockingOverview {
   rules: BlockRule[];
   /** End of the Focus session (unix seconds), if one is running. */
   focusUntil: number | null;
+  /** The task worked on during this Focus session. */
+  focusTask: { id: number; title: string } | null;
+  /** End of the break after a Focus session on a task (unix seconds). */
+  breakUntil: number | null;
 }
 
 /** Something that can be blocked, in the "Ajouter" sheet. */
@@ -140,4 +149,59 @@ export interface Delta {
   /** Less screen time than before. */
   good: boolean;
   title: string;
+}
+
+/** One day of the weekly summary. */
+export interface DayTotal {
+  minutes: number;
+  future: boolean;
+  /** Under the daily goal; null without a goal or while the day is not over. */
+  goalMet: boolean | null;
+  /** Minutes per activity, for the bar split by color. */
+  byCategory: Record<CategoryId, number>;
+}
+
+/** "Bilan de la semaine" (see src-tauri/src/stats.rs). */
+export interface WeekSummary {
+  /** Monday 00:00 (unix seconds). */
+  start: number;
+  finished: boolean;
+  totalMinutes: number;
+  /** The previous week, over the same stretch when this one is not over. */
+  previousMinutes: number;
+  averageMinutes: number;
+  days: DayTotal[];
+  byCategory: Record<CategoryId, number>;
+  top: TopApp[];
+  focusSessions: number;
+  focusMinutes: number;
+  tasksDone: number;
+  goalMinutes: number | null;
+  goalDays: number;
+  daysOver: number;
+  hasEarlier: boolean;
+}
+
+/** A browser's extension, for Réglages → Navigateurs (see src-tauri/src/bridge.rs). */
+export interface BrowserLink {
+  id: 'firefox' | 'chrome' | 'edge' | 'brave';
+  name: string;
+  /** Last news from its extension (unix seconds). */
+  lastSeen: number | null;
+  connected: boolean;
+}
+
+/** A card of the notification window (see src-tauri/src/notices.rs). */
+export interface Notice {
+  id: number;
+  glyph: string;
+  title: string;
+  body: string;
+  /** Icon of the app or website concerned. */
+  image: string | null;
+  /** The first one is the main button. */
+  actions: { id: string; label: string }[];
+  sound: string;
+  /** Seconds before it hides by itself (0: until answered). */
+  timeout: number;
 }

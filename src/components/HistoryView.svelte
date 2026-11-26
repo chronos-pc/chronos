@@ -1,9 +1,11 @@
 <script lang="ts">
+  import { plural } from '../lib/i18n.svelte';
+  import { t } from '../lib/i18n.svelte';
   import AppIcon from './AppIcon.svelte';
   import Segmented from './Segmented.svelte';
   import { spotlight } from '../lib/actions';
   import { fetchUsage } from '../lib/api';
-  import { CATEGORIES } from '../lib/categories';
+  import { categoryOf } from '../lib/categories.svelte';
   import { formatMinutes } from '../lib/format';
   import { PERIODS } from '../lib/periods';
   import type { Period, TopApp, Usage } from '../lib/types';
@@ -40,18 +42,18 @@
 
 <header class="header" data-tauri-drag-region>
   <div class="titles" data-tauri-drag-region>
-    <h1 data-tauri-drag-region>Historique</h1>
+    <h1 data-tauri-drag-region>{t('Historique')}</h1>
     <p class="sub" data-tauri-drag-region>
-      {apps} logiciel{apps > 1 ? 's' : ''} · {sites} site{sites > 1 ? 's' : ''} · {formatMinutes(usage.totalMinutes)} au total
+      {plural(apps, '{n} logiciel', '{n} logiciels')} · {plural(sites, '{n} site', '{n} sites')} · {t('{time} au total', { time: formatMinutes(usage.totalMinutes) })}
     </p>
   </div>
   <Segmented bind:value={period} options={PERIODS} />
 </header>
 
 <section class="card glass spot" use:spotlight>
-  <h2 class="card-title">Tous tes logiciels et sites <span class="hint">clique pour changer la catégorie</span></h2>
+  <h2 class="card-title">{t('Tous tes logiciels et sites')} <span class="hint">{t('clique pour changer la catégorie')}</span></h2>
   {#if loaded && usage.items.length === 0}
-    <p class="empty">Rien pour l'instant sur cette période. Le suivi compte dès que tu utilises ton PC.</p>
+    <p class="empty">{t("Rien pour l'instant sur cette période. Le suivi compte dès que tu utilises ton PC.")}</p>
   {:else}
     <ul>
       {#each usage.items as item (item.id)}
@@ -61,11 +63,11 @@
             <div class="middle">
               <div class="name">{item.name}</div>
               <div class="track">
-                <i style:width={`${(item.minutes / max) * 100}%`} style:background={CATEGORIES[item.category].color}></i>
+                <i style:width={`${(item.minutes / max) * 100}%`} style:background={categoryOf(item.category).color}></i>
               </div>
             </div>
-            <span class="chip" style:--c={CATEGORIES[item.category].color}>
-              <span class="dot"></span>{CATEGORIES[item.category].label}
+            <span class="chip" style:--c={categoryOf(item.category).color}>
+              <span class="dot"></span>{categoryOf(item.category).label}
             </span>
             <div class="time">{formatMinutes(item.minutes)}</div>
           </button>

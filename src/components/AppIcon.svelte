@@ -1,6 +1,6 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
-  import { CATEGORIES, type CategoryId } from '../lib/categories';
+  import { categoryOf, type CategoryId } from '../lib/categories.svelte';
   import type { IconName } from '../lib/icons';
 
   /**
@@ -21,7 +21,7 @@
     icon?: IconName;
   } = $props();
 
-  const CATEGORY_GLYPHS: Record<CategoryId, IconName> = {
+  const CATEGORY_GLYPHS: Record<string, IconName> = {
     work: 'doc',
     social: 'chat',
     video: 'play',
@@ -37,17 +37,20 @@
   };
 
   const glyph = $derived(
-    icon ?? (kind === 'site' ? SITE_GLYPHS[name] : CATEGORY_GLYPHS[category]),
+    icon ?? (kind === 'site' ? SITE_GLYPHS[name] : (CATEGORY_GLYPHS[category] ?? 'window')),
   );
   const letter = $derived(name.charAt(0).toUpperCase() || '?');
 </script>
 
-{#if src}
+{#if src && kind === 'site'}
+  <!-- A website's logo is already a full square tile (made by the app). -->
+  <img class="app-icon site" {src} alt="" width="40" height="40" draggable="false" />
+{:else if src}
   <div class="app-icon real">
     <img {src} alt="" width="26" height="26" draggable="false" />
   </div>
 {:else}
-  <div class="app-icon" style:background={CATEGORIES[category].tile} style:color={CATEGORIES[category].color}>
+  <div class="app-icon" style:background={categoryOf(category).tile} style:color={categoryOf(category).color}>
     {#if glyph}
       <Icon name={glyph} size={20} />
     {:else}
@@ -71,6 +74,10 @@
   }
   .real {
     background: var(--fill-1);
+  }
+  .site {
+    display: block;
+    object-fit: cover;
   }
   img {
     display: block;

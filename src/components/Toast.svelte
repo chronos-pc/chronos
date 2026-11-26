@@ -1,11 +1,12 @@
 <script lang="ts">
+  import { t } from '../lib/i18n.svelte';
   import Icon from './Icon.svelte';
   import { toast } from '../lib/toast.svelte';
 </script>
 
 <div class="toast glass" class:show={toast.visible} role="status" aria-live="polite">
   <span class="badge" style:color={toast.color}><Icon name={toast.icon} size={15} /></span>
-  <span>{toast.text}</span>
+  <span>{t(toast.text)}</span>
 </div>
 
 <style>

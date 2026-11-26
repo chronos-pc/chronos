@@ -2,11 +2,12 @@
  * Calls to the Rust side. In a plain browser (npm run dev) there is no tracker:
  * the screens show example data instead.
  */
-import type { CategoryId } from './categories';
-import { mockDashboard, mockUsage, preview, previewTasks, setMockCategory } from './mock';
+import type { Activity, CategoryId } from './categories.svelte';
+import { mockDashboard, mockUsage, mockWeek, preview, previewActivities, previewGoal, previewTasks, setMockCategory } from './mock';
 import type {
   AppBlocked,
   BlockCandidate,
+  BrowserLink,
   BlockingOverview,
   Dashboard,
   Period,
@@ -14,10 +15,20 @@ import type {
   Task,
   TrackerStatus,
   Usage,
+  WeekSummary,
 } from './types';
+import { requestSync } from './sync.svelte';
 import { isTauri } from './window';
 
 export const isPreview = !isTauri;
+
+/** A change other PCs should get: once it succeeded, a sync follows. */
+function withSync<T>(promise: Promise<T>): Promise<T> {
+  return promise.then((value) => {
+    requestSync();
+    return value;
+  });
+}
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import('@tauri-apps/api/core');
@@ -51,17 +62,17 @@ export function fetchCandidates(): Promise<BlockCandidate[]> {
 
 /** Creates or updates a rule. Rejects with a sentence for the user when something is wrong. */
 export function saveRule(rule: RuleInput): Promise<number> {
-  return isTauri ? call<number>('save_block_rule', { rule }) : Promise.resolve(preview.save(rule));
+  return withSync(isTauri ? call<number>('save_block_rule', { rule }) : Promise.resolve(preview.save(rule)));
 }
 
 export function deleteRule(id: number): Promise<void> {
-  return isTauri ? call<void>('delete_block_rule', { id }) : Promise.resolve(preview.remove(id));
+  return withSync(isTauri ? call<void>('delete_block_rule', { id }) : Promise.resolve(preview.remove(id)));
 }
 
 export function setRuleEnabled(id: number, enabled: boolean): Promise<void> {
-  return isTauri
+  return withSync(isTauri
     ? call<void>('set_block_rule_enabled', { id, enabled })
-    : Promise.resolve(preview.setEnabled(id, enabled));
+    : Promise.resolve(preview.setEnabled(id, enabled)));
 }
 
 /** "Débloquer N min". */
@@ -71,9 +82,11 @@ export function snoozeRule(id: number, minutes: number): Promise<void> {
     : Promise.resolve(preview.snooze(id, minutes));
 }
 
-/** Resolves with the end of the session (unix seconds). */
-export function startFocus(minutes: number): Promise<number> {
-  return isTauri ? call<number>('start_focus', { minutes }) : Promise.resolve(preview.startFocus(minutes));
+/** Resolves with the end of the session (unix seconds). A task makes it a Pomodoro. */
+export function startFocus(minutes: number, taskId: number | null = null): Promise<number> {
+  return isTauri
+    ? call<number>('start_focus', { minutes, taskId })
+    : Promise.resolve(preview.startFocus(minutes, taskId));
 }
 
 export function stopFocus(): Promise<void> {
@@ -93,24 +106,24 @@ export function fetchTasks(): Promise<Task[]> {
 }
 
 export function addTask(title: string): Promise<Task> {
-  return isTauri ? call<Task>('add_task', { title }) : previewCall(() => previewTasks.add(title));
+  return withSync(isTauri ? call<Task>('add_task', { title }) : previewCall(() => previewTasks.add(title)));
 }
 
 export function setTaskDone(id: number, done: boolean): Promise<void> {
-  return isTauri ? call<void>('set_task_done', { id, done }) : previewCall(() => previewTasks.setDone(id, done));
+  return withSync(isTauri ? call<void>('set_task_done', { id, done }) : previewCall(() => previewTasks.setDone(id, done)));
 }
 
 export function renameTask(id: number, title: string): Promise<void> {
-  return isTauri ? call<void>('rename_task', { id, title }) : previewCall(() => previewTasks.rename(id, title));
+  return withSync(isTauri ? call<void>('rename_task', { id, title }) : previewCall(() => previewTasks.rename(id, title)));
 }
 
 export function deleteTask(id: number): Promise<void> {
-  return isTauri ? call<void>('delete_task', { id }) : previewCall(() => previewTasks.remove(id));
+  return withSync(isTauri ? call<void>('delete_task', { id }) : previewCall(() => previewTasks.remove(id)));
 }
 
 /** Resolves with how many tasks were removed. */
 export function clearDoneTasks(): Promise<number> {
-  return isTauri ? call<number>('clear_done_tasks') : previewCall(() => previewTasks.clearDone());
+  return withSync(isTauri ? call<number>('clear_done_tasks') : previewCall(() => previewTasks.clearDone()));
 }
 
 /** Calls `handler` each time the app closes a paused program. Returns the unsubscribe function. */
@@ -135,6 +148,82 @@ export function saveAutostart(enabled: boolean): Promise<void> {
     : Promise.reject("Disponible dans l'application installée");
 }
 
+/** Activities: the four built in, then the user's. */
+export function fetchActivities(): Promise<Activity[]> {
+  return isTauri ? call<Activity[]>('get_activities') : Promise.resolve(previewActivities.list());
+}
+
+/** Creates (no id) or changes an activity; resolves with it as stored. */
+export function saveActivity(activity: {
+  id?: string;
+  name?: string;
+  color?: string;
+  inGoal: boolean;
+}): Promise<Activity> {
+  return withSync(isTauri ? call<Activity>('save_activity', { activity }) : previewCall(() => previewActivities.save(activity)));
+}
+
+/** Its apps and websites go back to "other". */
+export function deleteActivity(id: string): Promise<void> {
+  return withSync(isTauri ? call<void>('delete_activity', { id }) : previewCall(() => previewActivities.remove(id)));
+}
+
+/** "Bilan de la semaine": 0 for this week, 1 for the previous one… */
+export function fetchWeekSummary(weeksAgo: number): Promise<WeekSummary> {
+  return isTauri ? call<WeekSummary>('get_week_summary', { weeksAgo }) : Promise.resolve(mockWeek(weeksAgo));
+}
+
+/** Daily goal in minutes (0: none). */
+export function fetchGoal(): Promise<number> {
+  return isTauri ? call<number>('get_goal') : Promise.resolve(previewGoal.get());
+}
+
+export function saveGoal(minutes: number): Promise<void> {
+  return withSync(isTauri ? call<void>('set_goal', { minutes }) : previewCall(() => previewGoal.set(minutes)));
+}
+
+/** Events sent by the app: "open-summary", "tasks-changed", "focus-changed". */
+export async function onAppEvent<T = unknown>(name: string, handler: (payload: T) => void): Promise<() => void> {
+  if (!isTauri) return () => {};
+  const { listen } = await import('@tauri-apps/api/event');
+  return listen<T>(name, (event) => handler(event.payload));
+}
+
+/** Which browser extensions talk to the app. */
+export function fetchBrowsers(): Promise<BrowserLink[]> {
+  if (isTauri) return call<BrowserLink[]>('get_browsers');
+  const now = Math.floor(Date.now() / 1000);
+  return Promise.resolve([
+    { id: 'firefox', name: 'Firefox', lastSeen: now - 3, connected: true },
+    { id: 'chrome', name: 'Google Chrome', lastSeen: null, connected: false },
+    { id: 'edge', name: 'Microsoft Edge', lastSeen: now - 26 * 3600, connected: false },
+  ]);
+}
+
+/** Opens, in the Windows explorer, the extension folder to load in a browser. */
+export function openExtensionFolder(kind: 'firefox' | 'chromium'): Promise<void> {
+  return isTauri
+    ? call<void>('open_extension_folder', { kind })
+    : Promise.reject("Disponible dans l'application installée");
+}
+
+/** In the browser preview the switch only lives in memory. */
+let previewSiteIcons = true;
+
+/** Website logos, downloaded once from each website (on unless switched off). */
+export function fetchSiteIcons(): Promise<boolean> {
+  return isTauri ? call<boolean>('get_site_icons') : Promise.resolve(previewSiteIcons);
+}
+
+/** Switching off also removes the logos already downloaded. */
+export function saveSiteIcons(enabled: boolean): Promise<void> {
+  return isTauri
+    ? call<void>('set_site_icons', { enabled })
+    : previewCall(() => {
+        previewSiteIcons = enabled;
+      });
+}
+
 /** Shown until the first answer arrives: everything at zero. */
 export function emptyDashboard(): Dashboard {
   return {
@@ -149,5 +238,7 @@ export function emptyDashboard(): Dashboard {
     switches: 0,
     appsUsed: 0,
     heatmap: Array.from({ length: 7 }, () => Array<number>(24).fill(0)),
+    goalMinutes: null,
+    goalCountedMinutes: 0,
   };
 }

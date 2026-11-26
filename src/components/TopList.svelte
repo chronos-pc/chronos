@@ -1,9 +1,10 @@
 <script lang="ts">
+  import { t } from '../lib/i18n.svelte';
   import { flip } from 'svelte/animate';
   import { backOut } from 'svelte/easing';
   import AppIcon from './AppIcon.svelte';
   import { spotlight } from '../lib/actions';
-  import { CATEGORIES } from '../lib/categories';
+  import { categoryOf } from '../lib/categories.svelte';
   import { formatMinutes } from '../lib/format';
   import type { TopApp } from '../lib/types';
 
@@ -13,25 +14,24 @@
 </script>
 
 <section class="card glass spot" use:spotlight>
-  <h2 class="card-title">Les plus utilisés <span class="hint">clique pour changer la catégorie</span></h2>
+  <h2 class="card-title">{t('Les plus utilisés')} <span class="hint">{t('clique pour changer la catégorie')}</span></h2>
   {#if items.length === 0}
     <p class="empty">
-      Le suivi vient de commencer. Utilise ton PC normalement : tes logiciels et tes sites
-      apparaîtront ici dans quelques instants.
+      {t('Le suivi vient de commencer. Utilise ton PC normalement : tes logiciels et tes sites apparaîtront ici dans quelques instants.')}
     </p>
   {:else}
     <ul>
       {#each items as item (item.id)}
         <!-- Rows slide to their new rank when the order changes. -->
         <li animate:flip={{ duration: 600, easing: backOut }}>
-          <button class="row" title={`${item.name} · ${CATEGORIES[item.category].label}`} onclick={() => onedit(item)}>
+          <button class="row" title={`${item.name} · ${categoryOf(item.category).label}`} onclick={() => onedit(item)}>
             <AppIcon category={item.category} src={item.icon} kind={item.kind} name={item.name} />
             <div class="middle">
               <div class="name">{item.name}</div>
               <div class="track">
                 <i
                   style:width={`${(item.minutes / max) * 100}%`}
-                  style:background={CATEGORIES[item.category].color}
+                  style:background={categoryOf(item.category).color}
                 ></i>
               </div>
             </div>

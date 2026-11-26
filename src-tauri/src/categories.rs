@@ -7,7 +7,7 @@ pub const SOCIAL: &str = "social";
 pub const VIDEO: &str = "video";
 pub const OTHER: &str = "other";
 
-/// Display order. A category's position here is its index in per-category arrays.
+/// The built-in activities, in display order (the user's own come after: activities.rs).
 pub const ALL: [&str; 4] = [WORK, SOCIAL, VIDEO, OTHER];
 
 const WORK_APPS: &[&str] = &[
@@ -62,7 +62,13 @@ const VIDEO_SITES: &[&str] = &[
 ];
 
 /// Browsers whose extension can report the website in front.
-const BROWSERS: &[(&str, &str)] = &[("firefox.exe", "firefox")];
+/// Browsers the extension exists for: program → name used by the bridge.
+const BROWSERS: &[(&str, &str)] = &[
+    ("firefox.exe", "firefox"),
+    ("chrome.exe", "chrome"),
+    ("msedge.exe", "edge"),
+    ("brave.exe", "brave"),
+];
 
 pub fn default_category(exe: &str) -> &'static str {
     let exe = exe.to_ascii_lowercase();
@@ -124,8 +130,9 @@ pub fn clean_domain(raw: &str) -> Option<String> {
     valid.then_some(domain)
 }
 
-pub fn is_valid(category: &str) -> bool {
-    ALL.contains(&category)
+/// A category received from elsewhere (another PC), or "other" if unknown.
+pub fn valid_or_other(category: &str) -> &'static str {
+    ALL.iter().find(|known| **known == category).copied().unwrap_or(OTHER)
 }
 
 /// Clearer names for parts of Windows whose own names are cryptic.
@@ -143,11 +150,6 @@ pub fn display_name_override(exe: &str) -> Option<&'static str> {
     }
 }
 
-/// Index of a category in `ALL` (unknown values count as "other").
-pub fn index(category: &str) -> usize {
-    ALL.iter().position(|c| *c == category).unwrap_or(3)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,8 +160,6 @@ mod tests {
         assert_eq!(default_category("Discord.exe"), SOCIAL);
         assert_eq!(default_category("vlc.exe"), VIDEO);
         assert_eq!(default_category("firefox.exe"), OTHER);
-        assert_eq!(index(SOCIAL), 1);
-        assert_eq!(index("unknown"), 3);
     }
 
     #[test]
@@ -186,6 +186,8 @@ mod tests {
     #[test]
     fn knows_which_browsers_report_sites() {
         assert_eq!(browser_of("Firefox.EXE"), Some("firefox"));
-        assert_eq!(browser_of("chrome.exe"), None);
+        assert_eq!(browser_of("chrome.exe"), Some("chrome"));
+        assert_eq!(browser_of("msedge.exe"), Some("edge"));
+        assert_eq!(browser_of("opera.exe"), None);
     }
 }

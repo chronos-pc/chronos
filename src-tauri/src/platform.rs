@@ -104,6 +104,39 @@ mod imp {
         list
     }
 
+    /// Executable names of this process's parent, grandparent… (`generations` at most),
+    /// lowercase: tells which browser started the bridge.
+    pub fn ancestor_exes(generations: usize) -> Vec<String> {
+        let mut parents = std::collections::HashMap::new();
+        unsafe {
+            let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+                return Vec::new();
+            };
+            let mut entry = PROCESSENTRY32W {
+                dwSize: size_of::<PROCESSENTRY32W>() as u32,
+                ..Default::default()
+            };
+            let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
+            while more {
+                let name = &entry.szExeFile;
+                let len = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+                let exe = String::from_utf16_lossy(&name[..len]).to_lowercase();
+                parents.insert(entry.th32ProcessID, (entry.th32ParentProcessID, exe));
+                more = Process32NextW(snapshot, &mut entry).is_ok();
+            }
+            let _ = CloseHandle(snapshot);
+        }
+        let mut names = Vec::new();
+        let mut pid = std::process::id();
+        for _ in 0..generations {
+            let Some((parent, _)) = parents.get(&pid) else { break };
+            let Some((_, exe)) = parents.get(parent) else { break };
+            names.push(exe.clone());
+            pid = *parent;
+        }
+        names
+    }
+
     /// Asks every visible window of a process to close, like clicking its close button.
     pub fn close_windows(pid: u32) {
         unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> BOOL {
@@ -406,7 +439,7 @@ mod imp {
         encode_png(width as u32, height as u32, &pixels)
     }
 
-    fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+    pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
         let mut out = Vec::new();
         let mut encoder = png::Encoder::new(&mut out, width, height);
         encoder.set_color(png::ColorType::Rgba);
@@ -441,6 +474,9 @@ mod imp {
         None
     }
     pub fn processes() -> Vec<(u32, String)> {
+        Vec::new()
+    }
+    pub fn ancestor_exes(_generations: usize) -> Vec<String> {
         Vec::new()
     }
     pub fn process_path(_pid: u32) -> Option<String> {

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { plural } from '../lib/i18n.svelte';
+  import { t } from '../lib/i18n.svelte';
   import AppIcon from './AppIcon.svelte';
   import Icon from './Icon.svelte';
   import Switch from './Switch.svelte';
@@ -25,26 +27,26 @@
 
 <header class="header" data-tauri-drag-region>
   <div class="titles" data-tauri-drag-region>
-    <h1 data-tauri-drag-region>Blocages</h1>
+    <h1 data-tauri-drag-region>{t('Blocages')}</h1>
     <p class="sub" data-tauri-drag-region>
       {#if overview.rules.length === 0}
         Choisis les sites et les logiciels à mettre en pause.
       {:else}
-        {overview.rules.length} règle{overview.rules.length > 1 ? 's' : ''} · {paused} en pause maintenant
+        {plural(overview.rules.length, '{n} règle', '{n} règles')} · {t('{n} en pause maintenant', { n: paused })}
       {/if}
     </p>
   </div>
-  <button class="cta" onclick={onadd}><Icon name="plus" size={16} /><span>Ajouter</span></button>
+  <button class="cta" onclick={onadd}><Icon name="plus" size={16} /><span>{t('Ajouter')}</span></button>
 </header>
 
 {#if overview.focusUntil}
   <section class="focus glass">
     <Icon name="bolt" size={20} />
     <div class="focus-text">
-      <strong>Mode Focus jusqu'à {formatClockTime(overview.focusUntil)}</strong>
-      <span>Tout ce qui est dans ta liste est en pause, même les règles désactivées.</span>
+      <strong>{t("Mode Focus jusqu'à {time}", { time: formatClockTime(overview.focusUntil) })}</strong>
+      <span>{t('Tout ce qui est dans ta liste est en pause, même les règles désactivées.')}</span>
     </div>
-    <button class="ghost" onclick={onstopfocus}>Arrêter</button>
+    <button class="ghost" onclick={onstopfocus}>{t('Arrêter')}</button>
   </section>
 {/if}
 
@@ -52,15 +54,14 @@
   {#if overview.rules.length === 0}
     <div class="empty">
       <div class="empty-icon"><Icon name="shield" size={26} /></div>
-      <h2>Aucun blocage pour l'instant</h2>
+      <h2>{t("Aucun blocage pour l'instant")}</h2>
       <p>
-        Ajoute un site comme instagram.com ou un logiciel comme Discord, puis choisis quand le mettre
-        en pause : toujours, à certaines heures, ou après un temps par jour.
+        {t('Ajoute un site comme instagram.com ou un logiciel comme Discord, puis choisis quand le mettre en pause : toujours, à certaines heures, ou après un temps par jour.')}
       </p>
-      <button class="cta" onclick={onadd}><Icon name="plus" size={16} /><span>Ajouter un blocage</span></button>
+      <button class="cta" onclick={onadd}><Icon name="plus" size={16} /><span>{t('Ajouter un blocage')}</span></button>
     </div>
   {:else}
-    <h2 class="card-title">Ta liste <span class="hint">clique sur une règle pour la modifier</span></h2>
+    <h2 class="card-title">{t('Ta liste')} <span class="hint">{t('clique sur une règle pour la modifier')}</span></h2>
     <ul>
       {#each overview.rules as rule (rule.id)}
         <li class:active={rule.active}>
@@ -74,7 +75,7 @@
               {#if rule.active}<span class="dot"></span>{/if}{ruleStatus(rule)}
             </span>
           </button>
-          <Switch checked={rule.enabled} label={`Activer le blocage de ${rule.name}`} onchange={() => ontoggle(rule)} />
+          <Switch checked={rule.enabled} label={t('Activer le blocage de {name}', { name: rule.name })} onchange={() => ontoggle(rule)} />
         </li>
       {/each}
     </ul>
@@ -82,8 +83,7 @@
 </section>
 
 <p class="footnote">
-  Le blocage reste souple : depuis la page de pause, tu peux toujours débloquer 5 minutes, et chaque
-  règle se coupe d'un clic.
+  {t("Le blocage reste souple : depuis la page de pause, tu peux toujours débloquer 5 minutes, et chaque règle se coupe d'un clic.")}
 </p>
 
 <style>

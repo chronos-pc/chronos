@@ -58,7 +58,7 @@ pub struct BrowserTab {
     pub updated: i64,
 }
 
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 8;
 
 const SCHEMA_V1: &str = "
     CREATE TABLE IF NOT EXISTS apps (
@@ -111,6 +111,102 @@ const SCHEMA_V5: &str = "
         done    INTEGER                 -- unix seconds when validated, NULL while to do
     );";
 
+const SCHEMA_V6: &str = "
+    CREATE TABLE IF NOT EXISTS focus_sessions (
+        id          INTEGER PRIMARY KEY,
+        started     INTEGER NOT NULL,   -- unix seconds
+        planned_end INTEGER NOT NULL,
+        ended       INTEGER,            -- NULL while running
+        task_id     INTEGER             -- the task worked on, if any (kept if it is deleted)
+    );";
+
+/// Online sync (see sync.rs): tasks get a global id, tasks, rules and the daily goal get
+/// a modification time (unix milliseconds) kept by triggers, and deletions leave a trace.
+/// The triggers leave alone a change that sets `updated` itself (one received from
+/// another PC). Other PCs' daily totals are kept in `remote_usage`.
+const SCHEMA_V7: &str = "
+    ALTER TABLE tasks ADD COLUMN uid TEXT;
+    ALTER TABLE tasks ADD COLUMN updated INTEGER NOT NULL DEFAULT 0;
+    UPDATE tasks SET uid = lower(hex(randomblob(16))),
+        updated = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER);
+    CREATE UNIQUE INDEX IF NOT EXISTS tasks_by_uid ON tasks(uid);
+    ALTER TABLE block_rules ADD COLUMN updated INTEGER NOT NULL DEFAULT 0;
+    UPDATE block_rules SET updated = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER);
+    CREATE TABLE IF NOT EXISTS sync_deleted (
+        kind    TEXT NOT NULL,          -- task | rule
+        key     TEXT NOT NULL,          -- task uid, or the rule's target (apps.path)
+        updated INTEGER NOT NULL,       -- unix milliseconds
+        PRIMARY KEY (kind, key)
+    );
+    CREATE TABLE IF NOT EXISTS remote_usage (
+        device  TEXT NOT NULL,          -- another PC of the same account
+        day     TEXT NOT NULL,          -- YYYY-MM-DD, that PC's local date
+        name    TEXT NOT NULL,          -- that PC's name
+        seconds INTEGER NOT NULL,
+        updated INTEGER NOT NULL,
+        PRIMARY KEY (device, day)
+    );
+    CREATE TRIGGER IF NOT EXISTS tasks_added AFTER INSERT ON tasks WHEN NEW.uid IS NULL
+    BEGIN
+        UPDATE tasks SET uid = lower(hex(randomblob(16))),
+            updated = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
+        WHERE id = NEW.id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS tasks_changed AFTER UPDATE OF title, done ON tasks
+    WHEN NEW.updated = OLD.updated
+    BEGIN
+        UPDATE tasks SET updated = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
+        WHERE id = NEW.id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS tasks_deleted AFTER DELETE ON tasks WHEN OLD.uid IS NOT NULL
+    BEGIN
+        INSERT OR REPLACE INTO sync_deleted (kind, key, updated)
+        VALUES ('task', OLD.uid, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER));
+    END;
+    CREATE TRIGGER IF NOT EXISTS rules_added AFTER INSERT ON block_rules WHEN NEW.updated = 0
+    BEGIN
+        UPDATE block_rules SET updated = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
+        WHERE id = NEW.id;
+        DELETE FROM sync_deleted WHERE kind = 'rule' AND key = (SELECT path FROM apps WHERE id = NEW.app_id);
+    END;
+    CREATE TRIGGER IF NOT EXISTS rules_changed
+    AFTER UPDATE OF mode, start_min, end_min, days, quota_min, enabled ON block_rules
+    WHEN NEW.updated = OLD.updated
+    BEGIN
+        UPDATE block_rules SET updated = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
+        WHERE id = NEW.id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS rules_deleted AFTER DELETE ON block_rules
+    BEGIN
+        INSERT OR REPLACE INTO sync_deleted (kind, key, updated)
+        SELECT 'rule', path, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
+        FROM apps WHERE id = OLD.app_id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS goal_added AFTER INSERT ON settings WHEN NEW.key = 'daily_goal_min'
+    BEGIN
+        INSERT OR REPLACE INTO settings (key, value)
+        VALUES ('daily_goal_min:updated', CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER));
+    END;
+    CREATE TRIGGER IF NOT EXISTS goal_changed AFTER UPDATE OF value ON settings
+    WHEN NEW.key = 'daily_goal_min' AND NEW.value <> OLD.value
+    BEGIN
+        INSERT OR REPLACE INTO settings (key, value)
+        VALUES ('daily_goal_min:updated', CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER));
+    END;";
+
+/// Activities (see activities.rs): the four built in, work out of the daily goal.
+const SCHEMA_V8: &str = "
+    CREATE TABLE IF NOT EXISTS categories (
+        id       TEXT PRIMARY KEY,      -- work | social | video | other | c<hex> (the user's)
+        name     TEXT,                  -- NULL for built-in ones (named by the interface)
+        color    TEXT,                  -- #rrggbb, NULL for built-in ones (colored by the style)
+        in_goal  INTEGER NOT NULL DEFAULT 1,
+        position INTEGER NOT NULL,
+        updated  INTEGER NOT NULL DEFAULT 0  -- unix milliseconds, 0: never changed
+    );
+    INSERT OR IGNORE INTO categories (id, in_goal, position)
+    VALUES ('work', 0, 0), ('social', 1, 1), ('video', 1, 2), ('other', 1, 3);";
+
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     let mut conn = Connection::open(path)?;
     conn.busy_timeout(Duration::from_secs(5))?;
@@ -142,6 +238,15 @@ fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     if version < 5 {
         tx.execute_batch(SCHEMA_V5)?;
     }
+    if version < 6 {
+        tx.execute_batch(SCHEMA_V6)?;
+    }
+    if version < 7 {
+        tx.execute_batch(SCHEMA_V7)?;
+    }
+    if version < 8 {
+        tx.execute_batch(SCHEMA_V8)?;
+    }
     if version < SCHEMA_VERSION {
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
@@ -151,6 +256,14 @@ fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
 /// Version 0.3.1 identifies programs with `identity::app_key` (version folders replaced by
 /// "*"): convert the paths stored before, and merge a program seen before and after an
 /// update into one, with one history and one block rule.
+/// A fresh database in memory, for the tests of other modules.
+#[cfg(test)]
+pub fn open_in_memory() -> rusqlite::Result<Connection> {
+    let mut conn = Connection::open_in_memory()?;
+    migrate(&mut conn)?;
+    Ok(conn)
+}
+
 fn rekey_apps(conn: &Connection) -> rusqlite::Result<()> {
     let rows: Vec<(i64, String)> = {
         let mut statement = conn.prepare("SELECT id, path FROM apps WHERE kind = 'app' ORDER BY id")?;
@@ -348,6 +461,56 @@ pub fn focus_until(conn: &Connection) -> rusqlite::Result<i64> {
 
 pub fn set_focus_until(conn: &Connection, until: i64) -> rusqlite::Result<()> {
     set_setting(conn, FOCUS_KEY, &until.to_string())
+}
+
+/// A setting holding a number (0 when missing or unreadable).
+pub fn int_setting(conn: &Connection, key: &str) -> rusqlite::Result<i64> {
+    Ok(setting(conn, key)?.and_then(|value| value.parse().ok()).unwrap_or(0))
+}
+
+pub fn set_int_setting(conn: &Connection, key: &str, value: i64) -> rusqlite::Result<()> {
+    set_setting(conn, key, &value.to_string())
+}
+
+/// Starts logging a Focus session; a session still running is closed first.
+pub fn start_focus_session(conn: &Connection, now: i64, planned_end: i64, task_id: Option<i64>) -> rusqlite::Result<i64> {
+    end_focus_session(conn, now)?;
+    conn.execute(
+        "INSERT INTO focus_sessions (started, planned_end, task_id) VALUES (?1, ?2, ?3)",
+        params![now, planned_end, task_id],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// Closes the running Focus session at `at` (stopped early) or at its planned end.
+pub fn end_focus_session(conn: &Connection, at: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE focus_sessions SET ended = MIN(planned_end, MAX(started, ?1)) WHERE ended IS NULL",
+        [at],
+    )?;
+    Ok(())
+}
+
+/// The task of the running Focus session, if any.
+pub fn focus_task(conn: &Connection, now: i64) -> rusqlite::Result<Option<i64>> {
+    conn.query_row(
+        "SELECT task_id FROM focus_sessions WHERE ended IS NULL AND planned_end > ?1
+         ORDER BY id DESC LIMIT 1",
+        [now],
+        |row| row.get(0),
+    )
+    .optional()
+    .map(Option::flatten)
+}
+
+/// Focus sessions overlapping [from, to): (count, seconds focused).
+pub fn focus_between(conn: &Connection, from: i64, to: i64) -> rusqlite::Result<(i64, i64)> {
+    conn.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(MIN(COALESCE(ended, planned_end), ?2) - MAX(started, ?1)), 0)
+         FROM focus_sessions WHERE started < ?2 AND COALESCE(ended, planned_end) > ?1",
+        params![from, to],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
 }
 
 pub fn app_icon(conn: &Connection, id: i64) -> rusqlite::Result<Option<Vec<u8>>> {

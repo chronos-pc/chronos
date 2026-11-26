@@ -1,18 +1,12 @@
 <script lang="ts">
+  import { t } from '../lib/i18n.svelte';
   import { spotlight } from '../lib/actions';
+  import { dayLetters, dayLongNames, formatHour } from '../lib/format';
 
   /** 7 days (Monday first) × 24 hours, levels 0–4. */
   let { data }: { data: number[][] } = $props();
 
-  const DAYS = [
-    { short: 'L', long: 'Lundi' },
-    { short: 'M', long: 'Mardi' },
-    { short: 'M', long: 'Mercredi' },
-    { short: 'J', long: 'Jeudi' },
-    { short: 'V', long: 'Vendredi' },
-    { short: 'S', long: 'Samedi' },
-    { short: 'D', long: 'Dimanche' },
-  ];
+  const DAYS = $derived(dayLetters().map((short, i) => ({ short, long: dayLongNames()[i] })));
   const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
   const LEVELS = ['rien', 'moins de 15 min', '15 à 30 min', '30 à 45 min', 'plus de 45 min'];
 
@@ -25,7 +19,7 @@
 </script>
 
 <section class="card glass spot" use:spotlight>
-  <h2 class="card-title">Ta semaine, heure par heure <span class="hint">0 h → 23 h</span></h2>
+  <h2 class="card-title">{t('Ta semaine, heure par heure')} <span class="hint">{formatHour(0)} → {formatHour(23)}</span></h2>
   <div class="grid">
     {#each data as row, day (day)}
       <span class="label" title={DAYS[day].long}>{DAYS[day].short}</span>
@@ -34,13 +28,13 @@
           class="cell"
           class:now={day === now.day && hour === now.hour}
           style:background={`var(--heat-${level})`}
-          title={`${DAYS[day].long} · ${hour} h · ${LEVELS[level]}`}
+          title={`${DAYS[day].long} · ${formatHour(hour)} · ${t(LEVELS[level])}`}
         ></div>
       {/each}
     {/each}
     <span></span>
     {#each HOURS as hour (hour)}
-      <span class="label hour">{hour % 3 === 0 ? `${hour} h` : ''}</span>
+      <span class="label hour">{hour % 3 === 0 ? formatHour(hour) : ''}</span>
     {/each}
   </div>
 </section>

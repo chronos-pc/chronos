@@ -2,7 +2,9 @@
  * Example data for the browser preview (npm run dev), where there is no tracker
  * and nothing to block. Fixed seed: the screens look the same on every reload.
  */
-import { CATEGORY_ORDER, type CategoryId } from './categories';
+import type { Activity, CategoryId } from './categories.svelte';
+
+const CATEGORY_ORDER: CategoryId[] = ['work', 'social', 'video', 'other'];
 import type {
   BlockCandidate,
   BlockingOverview,
@@ -14,6 +16,7 @@ import type {
   Task,
   TopApp,
   Usage,
+  WeekSummary,
 } from './types';
 
 /* ---------- Blocking (preview: a simplified copy of src-tauri/src/blocking.rs) ---------- */
@@ -67,6 +70,7 @@ let rules: StoredRule[] = [
 ];
 let nextId = 5;
 let focusUntil = 0;
+let focusTaskId: number | null = null;
 const USED_TODAY: Record<number, number> = { 103: 12, 102: 48, 104: 0, 105: 0 };
 
 const nowSec = () => Math.floor(Date.now() / 1000);
@@ -83,6 +87,7 @@ function view(rule: StoredRule): BlockRule {
   let reason: string | null = null;
   if (rule.snoozeUntil > nowSec()) reason = null;
   else if (focusUntil > nowSec()) reason = `Mode Focus jusqu'à ${clockOf(Math.round((focusUntil - nowSec()) / 60) + minute)}`;
+  else if (rule.mode === 'remind') reason = null;
   else if (rule.enabled && rule.mode === 'always') reason = 'En pause toute la journée';
   else if (rule.enabled && rule.mode === 'quota' && (USED_TODAY[rule.appId] ?? 0) >= rule.quotaMin)
     reason = `Quota de ${rule.quotaMin} min atteint pour aujourd'hui`;
@@ -109,7 +114,14 @@ function view(rule: StoredRule): BlockRule {
 
 export const preview = {
   overview(): BlockingOverview {
-    return { rules: rules.map(view), focusUntil: focusUntil > nowSec() ? focusUntil : null };
+    const running = focusUntil > nowSec();
+    const task = running && focusTaskId !== null ? tasks.find((t) => t.id === focusTaskId) : undefined;
+    return {
+      rules: rules.map(view),
+      focusUntil: running ? focusUntil : null,
+      focusTask: task ? { id: task.id, title: task.title } : null,
+      breakUntil: null,
+    };
   },
   /** Most used first, then by name, like the app. */
   candidates(): BlockCandidate[] {
@@ -155,12 +167,14 @@ export const preview = {
     const rule = rules.find((r) => r.id === id);
     if (rule) rule.snoozeUntil = nowSec() + minutes * 60;
   },
-  startFocus(minutes: number): number {
+  startFocus(minutes: number, taskId: number | null): number {
     focusUntil = nowSec() + minutes * 60;
+    focusTaskId = taskId;
     return focusUntil;
   },
   stopFocus(): void {
     focusUntil = 0;
+    focusTaskId = null;
   },
 };
 
@@ -270,7 +284,7 @@ const HEATMAP = Array.from({ length: 7 }, (_, day) =>
   }),
 );
 
-const PREVIEW: Record<Period, Dashboard> = {
+const PREVIEW: Record<Period, Omit<Dashboard, 'goalMinutes' | 'goalCountedMinutes'>> = {
   day: {
     totalMinutes: 252,
     previousMinutes: 270,
@@ -359,7 +373,105 @@ const USAGE: Record<Period, Usage> = {
 };
 
 export function mockDashboard(period: Period): Dashboard {
-  return structuredClone(PREVIEW[period]);
+  const dash = structuredClone(PREVIEW[period]);
+  const counted = Object.entries(dash.byCategory)
+    .filter(([id]) => previewActivities.list().find((a) => a.id === id)?.inGoal ?? true)
+    .reduce((sum, [, minutes]) => sum + minutes, 0);
+  return { ...dash, goalMinutes: goal > 0 ? goal : null, goalCountedMinutes: counted };
+}
+
+/* ---------- Activities (preview) ---------- */
+
+let activityList: Activity[] = [
+  { id: 'work', name: null, color: null, inGoal: false, builtin: true },
+  { id: 'social', name: null, color: null, inGoal: true, builtin: true },
+  { id: 'video', name: null, color: null, inGoal: true, builtin: true },
+  { id: 'other', name: null, color: null, inGoal: true, builtin: true },
+];
+let nextActivity = 1;
+
+export const previewActivities = {
+  list: (): Activity[] => activityList.map((a) => ({ ...a })),
+  save(input: { id?: string; name?: string; color?: string; inGoal: boolean }): Activity {
+    const existing = activityList.find((a) => a.id === input.id);
+    if (existing?.builtin) {
+      existing.inGoal = input.inGoal;
+      return { ...existing };
+    }
+    const name = (input.name ?? '').split(/\s+/).filter(Boolean).join(' ');
+    if (!name) throw 'Donne un nom à cette activité';
+    if (activityList.some((a) => a.id !== input.id && a.name?.toLowerCase() === name.toLowerCase())) {
+      throw 'Une activité porte déjà ce nom';
+    }
+    if (existing) {
+      Object.assign(existing, { name, color: input.color ?? existing.color, inGoal: input.inGoal });
+      return { ...existing };
+    }
+    const created: Activity = { id: `c${nextActivity++}`, name, color: input.color ?? '#ff9f0a', inGoal: input.inGoal, builtin: false };
+    activityList.push(created);
+    return { ...created };
+  },
+  remove(id: string): void {
+    activityList = activityList.filter((a) => a.id !== id || a.builtin);
+    for (const list of [...Object.values(PREVIEW).map((d) => d.top), ...Object.values(USAGE).map((u) => u.items)]) {
+      for (const item of list) if (item.category === id) item.category = 'other';
+    }
+  },
+};
+
+/* ---------- Daily goal and weekly summary (preview) ---------- */
+
+let goal = 240;
+
+export const previewGoal = {
+  get: (): number => goal,
+  set(minutes: number): void {
+    goal = Math.max(0, Math.min(24 * 60, Math.round(minutes)));
+  },
+};
+
+/** This week runs until Wednesday; the previous ones are over. */
+export function mockWeek(weeksAgo: number): WeekSummary {
+  const monday = new Date();
+  monday.setHours(0, 0, 0, 0);
+  monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7) - 7 * weeksAgo);
+  const finished = weeksAgo > 0;
+  const minutes = [312, 268, 251, 290, 205, 340, 180].map((m) => m - weeksAgo * 12);
+  const days = minutes.map((m, i) => {
+    const future = !finished && i > 2;
+    const over = finished || i < 2;
+    const minutes = future ? 0 : i === 2 && !finished ? 140 : m;
+    const shares = [0.42 - i * 0.03, 0.25 + i * 0.02, 0.2, 0.13 + i * 0.01];
+    return {
+      minutes,
+      future,
+      goalMet: goal > 0 && over ? m <= goal : null,
+      byCategory: Object.fromEntries(CATEGORY_ORDER.map((id, k) => [id, minutes * shares[k]])),
+    };
+  });
+  const total = days.reduce((sum, d) => sum + d.minutes, 0);
+  const elapsed = days.filter((d) => !d.future).length;
+  return {
+    start: Math.floor(monday.getTime() / 1000),
+    finished,
+    totalMinutes: total,
+    previousMinutes: total * 1.09,
+    averageMinutes: total / elapsed,
+    days,
+    byCategory: { work: total * 0.46, social: total * 0.3, video: total * 0.19, other: total * 0.05 },
+    top: top([
+      ['youtube.com', 'video', total * 0.22],
+      ['Visual Studio Code', 'work', total * 0.2],
+      ['tiktok.com', 'social', total * 0.16],
+    ]),
+    focusSessions: finished ? 9 : 4,
+    focusMinutes: finished ? 225 : 100,
+    tasksDone: finished ? 12 : 5,
+    goalMinutes: goal > 0 ? goal : null,
+    goalDays: days.filter((d) => d.goalMet).length,
+    daysOver: days.filter((d) => d.goalMet !== null).length,
+    hasEarlier: weeksAgo < 3,
+  };
 }
 
 export function mockUsage(period: Period): Usage {

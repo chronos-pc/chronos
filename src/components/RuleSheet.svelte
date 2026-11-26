@@ -1,9 +1,10 @@
 <script lang="ts">
+  import { t } from '../lib/i18n.svelte';
   import { fade } from 'svelte/transition';
   import AppIcon from './AppIcon.svelte';
   import Icon from './Icon.svelte';
   import { fetchCandidates } from '../lib/api';
-  import { DAY_NAMES, formatMinutes, formatTimeOfDay } from '../lib/format';
+  import { dayLetters, dayNames, formatMinutes, formatTimeOfDay } from '../lib/format';
   import { play } from '../lib/sound';
   import { sheetIn, sheetOut } from '../lib/transitions';
   import type { BlockCandidate, BlockMode, BlockRule, RuleInput } from '../lib/types';
@@ -27,11 +28,13 @@
     { value: 'always', label: 'Toujours', hint: 'En pause tout le temps' },
     { value: 'schedule', label: 'Horaires', hint: 'Entre deux heures' },
     { value: 'quota', label: 'Quota', hint: 'Après un temps par jour' },
+    { value: 'remind', label: 'Rappel', hint: 'Une pause proposée' },
   ];
+  /** A reminder after this many minutes in a row. */
+  const REMINDERS = [15, 20, 30, 45, 60, 90];
   const QUOTAS = [15, 30, 45, 60, 90, 120];
   /** Every quarter of an hour, as minutes after midnight. */
   const TIMES = Array.from({ length: 96 }, (_, i) => i * 15);
-  const DAY_LETTERS = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
   /** Rows shown at once; typing a name finds the others. */
   const LIMIT = 150;
 
@@ -52,6 +55,7 @@
   let endMin = $state(18 * 60);
   let days = $state(127);
   let quotaMin = $state(30);
+  let remindMin = $state(30);
   let error = $state('');
   let saving = $state(false);
 
@@ -68,7 +72,8 @@
       startMin = rule.startMin;
       endMin = rule.endMin;
       days = rule.days;
-      quotaMin = rule.quotaMin || 30;
+      quotaMin = rule.mode === 'quota' ? rule.quotaMin || 30 : 30;
+      remindMin = rule.mode === 'remind' ? rule.quotaMin || 30 : 30;
     } else {
       tab = 'site';
       picked = null;
@@ -77,6 +82,7 @@
       endMin = 18 * 60;
       days = 127;
       quotaMin = 30;
+      remindMin = 30;
       // The first time, listing the installed programs takes a few seconds.
       loading = true;
       fetchCandidates()
@@ -138,11 +144,11 @@
   async function save() {
     const target = candidates.find((c) => tokenOf(c) === picked);
     if (!rule && !target && !pickedDomain) {
-      error = 'Choisis un site ou un logiciel';
+      error = t('Choisis un site ou un logiciel');
       return;
     }
     if (mode !== 'always' && days === 0) {
-      error = 'Choisis au moins un jour';
+      error = t('Choisis au moins un jour');
       return;
     }
     saving = true;
@@ -152,7 +158,7 @@
       startMin: mode === 'schedule' ? startMin : 0,
       endMin: mode === 'schedule' ? endMin : 0,
       days: mode === 'always' ? 127 : days,
-      quotaMin: mode === 'quota' ? quotaMin : 0,
+      quotaMin: mode === 'quota' ? quotaMin : mode === 'remind' ? remindMin : 0,
     };
     if (rule) input.appId = rule.appId;
     else if (pickedDomain) input.domain = pickedDomain;
@@ -188,30 +194,30 @@
           <AppIcon category={rule.category} src={rule.icon} kind={rule.kind} name={rule.name} />
           <div class="titles">
             <h3 id="rule-title">{rule.name}</h3>
-            <p>{rule.kind === 'site' ? 'Site' : 'Logiciel'} · choisis quand le mettre en pause</p>
+            <p>{rule.kind === 'site' ? t('Site') : t('Logiciel')} · {t('choisis quand le mettre en pause')}</p>
           </div>
         </div>
       {:else}
-        <h3 id="rule-title">Nouveau blocage</h3>
-        <p class="lead">Quoi mettre en pause ?</p>
+        <h3 id="rule-title">{t('Nouveau blocage')}</h3>
+        <p class="lead">{t('Quoi mettre en pause ?')}</p>
         <div class="tabs" role="tablist">
-          <button role="tab" aria-selected={tab === 'site'} class:on={tab === 'site'} onclick={() => chooseTab('site')}>Sites</button>
-          <button role="tab" aria-selected={tab === 'app'} class:on={tab === 'app'} onclick={() => chooseTab('app')}>Logiciels</button>
+          <button role="tab" aria-selected={tab === 'site'} class:on={tab === 'site'} onclick={() => chooseTab('site')}>{t('Sites')}</button>
+          <button role="tab" aria-selected={tab === 'app'} class:on={tab === 'app'} onclick={() => chooseTab('app')}>{t('Logiciels')}</button>
         </div>
         <input
           class="search"
           type="text"
           bind:value={query}
           placeholder={tab === 'site' ? 'instagram.com' : 'Discord'}
-          aria-label={tab === 'site' ? 'Chercher ou taper un site' : 'Chercher un logiciel'}
+          aria-label={tab === 'site' ? t('Chercher ou taper un site') : t('Chercher un logiciel')}
         />
         <ul class="candidates">
           {#if typedIsNew}
             <li>
               <button class="candidate" class:on={pickedDomain === typedDomain} onclick={pickTyped}>
                 <div class="plus"><Icon name="shield" size={18} /></div>
-                <span class="name">Bloquer {typedDomain}</span>
-                <span class="meta">nouveau site</span>
+                <span class="name">{t('Bloquer {name}', { name: typedDomain ?? '' })}</span>
+                <span class="meta">{t('nouveau site')}</span>
               </button>
             </li>
           {/if}
@@ -221,33 +227,33 @@
                 <AppIcon category={candidate.category} src={candidate.icon} kind={candidate.kind} name={candidate.name} />
                 <span class="name">{candidate.name}</span>
                 <span class="meta">
-                  {candidate.hasRule ? 'déjà bloqué' : candidate.minutes >= 1 ? `${formatMinutes(candidate.minutes)} en 30 j` : ''}
+                  {candidate.hasRule ? t('déjà bloqué') : candidate.minutes >= 1 ? t('{time} en 30 j', { time: formatMinutes(candidate.minutes) }) : ''}
                 </span>
               </button>
             </li>
           {:else}
             {#if loading}
-              <li class="none">{tab === 'app' ? 'Recherche des logiciels installés…' : 'Chargement…'}</li>
+              <li class="none">{tab === 'app' ? t('Recherche des logiciels installés…') : t('Chargement…')}</li>
             {:else if !typedIsNew}
               <li class="none">
                 {tab === 'site'
-                  ? 'Aucun site trouvé. Tape son adresse, par exemple instagram.com.'
-                  : "Aucun logiciel trouvé. S'il n'est pas dans le menu Démarrer, ouvre-le une fois : il apparaîtra ici."}
+                  ? t('Aucun site trouvé. Tape son adresse, par exemple instagram.com.')
+                  : t("Aucun logiciel trouvé. S'il n'est pas dans le menu Démarrer, ouvre-le une fois : il apparaîtra ici.")}
               </li>
             {/if}
           {/each}
           {#if matching.length > shown.length}
-            <li class="none">Et {matching.length - shown.length} autres : tape un nom pour les trouver.</li>
+            <li class="none">{t('Et {n} autres : tape un nom pour les trouver.', { n: matching.length - shown.length })}</li>
           {/if}
         </ul>
-        <p class="lead">Quand ?</p>
+        <p class="lead">{t('Quand ?')}</p>
       {/if}
 
       <div class="modes">
         {#each MODES as option (option.value)}
           <button class="mode" class:on={mode === option.value} onclick={() => chooseMode(option.value)}>
-            <span class="label">{option.label}</span>
-            <span class="hint">{option.hint}</span>
+            <span class="label">{t(option.label)}</span>
+            <span class="hint">{t(option.hint)}</span>
           </button>
         {/each}
       </div>
@@ -255,7 +261,7 @@
       {#if mode === 'schedule'}
         <div class="times">
           <label>
-            <span>De</span>
+            <span>{t('De')}</span>
             <select bind:value={startMin}>
               {#each TIMES as time (time)}<option value={time}>{formatTimeOfDay(time)}</option>{/each}
             </select>
@@ -269,7 +275,7 @@
           </label>
         </div>
         {#if endMin < startMin}
-          <p class="note">La pause continue après minuit, jusqu'au lendemain {formatTimeOfDay(endMin)}.</p>
+          <p class="note">{t("La pause continue après minuit, jusqu'au lendemain {time}.", { time: formatTimeOfDay(endMin) })}</p>
         {/if}
       {:else if mode === 'quota'}
         <div class="quotas">
@@ -279,13 +285,22 @@
             </button>
           {/each}
         </div>
-        <p class="note">Une fois ce temps utilisé dans la journée, la pause dure jusqu'à minuit.</p>
+        <p class="note">{t("Une fois ce temps utilisé dans la journée, la pause dure jusqu'à minuit.")}</p>
+      {:else if mode === 'remind'}
+        <div class="quotas">
+          {#each REMINDERS as minutes (minutes)}
+            <button class="quota" class:on={remindMin === minutes} onclick={() => { remindMin = minutes; play('tap'); }}>
+              {formatMinutes(minutes)}
+            </button>
+          {/each}
+        </div>
+        <p class="note">{t("Rien n'est bloqué : après ce temps passé d'affilée dessus, Chronos te propose une pause, puis à nouveau à chaque fois.")}</p>
       {/if}
 
       {#if mode !== 'always'}
-        <div class="days" role="group" aria-label="Jours">
-          {#each DAY_LETTERS as letter, i (i)}
-            <button class="day" class:on={(days & (1 << i)) !== 0} aria-pressed={(days & (1 << i)) !== 0} aria-label={DAY_NAMES[i]} onclick={() => toggleDay(i)}>
+        <div class="days" role="group" aria-label={t('Jours')}>
+          {#each dayLetters() as letter, i (i)}
+            <button class="day" class:on={(days & (1 << i)) !== 0} aria-pressed={(days & (1 << i)) !== 0} aria-label={dayNames()[i]} onclick={() => toggleDay(i)}>
               {letter}
             </button>
           {/each}
@@ -296,10 +311,10 @@
 
       <div class="actions">
         {#if rule}
-          <button class="delete" onclick={() => rule && ondelete(rule)}>Supprimer</button>
+          <button class="delete" onclick={() => rule && ondelete(rule)}>{t('Supprimer')}</button>
         {/if}
-        <button class="ghost" onclick={onclose}>Annuler</button>
-        <button class="go" onclick={save}>{saving ? 'Enregistrement…' : 'Enregistrer'}</button>
+        <button class="ghost" onclick={onclose}>{t('Annuler')}</button>
+        <button class="go" onclick={save}>{saving ? t('Enregistrement…') : t('Enregistrer')}</button>
       </div>
     </div>
   </div>
@@ -445,7 +460,7 @@
   }
   .modes {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 8px;
   }
   .mode {

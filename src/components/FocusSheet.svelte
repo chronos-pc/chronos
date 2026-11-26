@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { plural } from '../lib/i18n.svelte';
+  import { t } from '../lib/i18n.svelte';
   import { fade } from 'svelte/transition';
   import { formatMinutes } from '../lib/format';
   import { play } from '../lib/sound';
@@ -46,16 +48,18 @@
     }}
   >
     <div class="sheet glass" role="dialog" aria-modal="true" aria-labelledby="focus-title" in:sheetIn out:sheetOut>
-      <h3 id="focus-title">Lancer une session Focus</h3>
+      <h3 id="focus-title">{t('Lancer une session Focus')}</h3>
       {#if count > 0}
         <p>
-          Les {count} site{count > 1 ? 's et logiciels' : ' ou logiciel'} de ta liste de blocage seront en pause
-          pendant la durée choisie, même ceux que tu as désactivés.
+          {plural(
+            count,
+            'Le site ou logiciel de ta liste de blocage sera en pause pendant la durée choisie, même si tu l\'as désactivé.',
+            'Les {n} sites et logiciels de ta liste de blocage seront en pause pendant la durée choisie, même ceux que tu as désactivés.',
+          )}
         </p>
       {:else}
         <p>
-          Ta liste de blocage est vide : ajoute d'abord des sites ou des logiciels dans la page Blocages,
-          sinon le Focus n'aura rien à mettre en pause.
+          {t("Ta liste de blocage est vide : ajoute d'abord des sites ou des logiciels dans la page Blocages, sinon le Focus n'aura rien à mettre en pause.")}
         </p>
       {/if}
       <div class="choices">
@@ -66,8 +70,8 @@
         {/each}
       </div>
       <div class="actions">
-        <button class="ghost" onclick={close}>Annuler</button>
-        <button class="go" onclick={start}>Lancer</button>
+        <button class="ghost" onclick={close}>{t('Annuler')}</button>
+        <button class="go" onclick={start}>{t('Lancer')}</button>
       </div>
     </div>
   </div>

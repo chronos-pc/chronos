@@ -1,10 +1,16 @@
 <script lang="ts">
+  import { locale, setLang, t, type Lang } from '../lib/i18n.svelte';
+  import Segmented from './Segmented.svelte';
   import { onMount } from 'svelte';
+  import AccountCard from './AccountCard.svelte';
+  import ActivitiesCard from './ActivitiesCard.svelte';
+  import BrowsersCard from './BrowsersCard.svelte';
   import Icon from './Icon.svelte';
   import Slider from './Slider.svelte';
   import Switch from './Switch.svelte';
   import { spotlight } from '../lib/actions';
-  import { fetchAutostart, saveAutostart } from '../lib/api';
+  import { fetchAutostart, fetchGoal, fetchSiteIcons, saveAutostart, saveGoal, saveSiteIcons } from '../lib/api';
+  import { formatMinutes } from '../lib/format';
   import { prefs, setTheme, setVolume } from '../lib/prefs.svelte';
   import { play } from '../lib/sound';
   import { THEMES, type ThemeId } from '../lib/theme';
@@ -12,11 +18,68 @@
 
   let autostart = $state(false);
 
+  // Language: every text follows at once, and the app (notifications, tray menu) too.
+  const LANGUAGES: { value: Lang; label: string }[] = [
+    { value: 'fr', label: 'Français' },
+    { value: 'en', label: 'English' },
+  ];
+  let lang = $state<Lang>(locale.lang);
+  $effect(() => {
+    if (lang !== locale.lang) {
+      setLang(lang);
+      play('segment');
+    }
+  });
+  let siteIcons = $state(true);
+  /** Daily goal in minutes (0: none). */
+  let goal = $state(0);
+
   onMount(() => {
     fetchAutostart()
       .then((enabled) => (autostart = enabled))
       .catch(() => (autostart = false));
+    fetchSiteIcons()
+      .then((enabled) => (siteIcons = enabled))
+      .catch(() => {});
+    fetchGoal()
+      .then((minutes) => (goal = minutes))
+      .catch(() => {});
   });
+
+  let lastGoalSound = 0;
+  function previewGoal(minutes: number) {
+    goal = minutes;
+    const now = performance.now();
+    if (now - lastGoalSound < 90) return;
+    lastGoalSound = now;
+    play('tap');
+  }
+
+  async function commitGoal(minutes: number) {
+    goal = minutes;
+    try {
+      await saveGoal(minutes);
+    } catch (error) {
+      showToast(String(error), 'close', 'var(--fg-2)');
+    }
+  }
+
+  async function toggleSiteIcons() {
+    const next = !siteIcons;
+    try {
+      await saveSiteIcons(next);
+      siteIcons = next;
+      play(next ? 'on' : 'off');
+      showToast(
+        next ? 'Les logos arrivent dans quelques secondes' : 'Logos des sites retirés',
+        next ? 'check' : 'close',
+        next ? 'var(--green)' : 'var(--fg-2)',
+      );
+    } catch (error) {
+      play('off');
+      showToast(String(error), 'close', 'var(--fg-2)');
+    }
+  }
 
   async function toggleAutostart() {
     const next = !autostart;
@@ -53,13 +116,13 @@
 </script>
 
 <header class="header" data-tauri-drag-region>
-  <h1 data-tauri-drag-region>Réglages</h1>
+  <h1 data-tauri-drag-region>{t('Réglages')}</h1>
 </header>
 
 <div class="stack">
   <section class="card glass spot" use:spotlight>
-    <h2 class="card-title">Apparence</h2>
-    <div class="themes" role="radiogroup" aria-label="Style de couleurs">
+    <h2 class="card-title">{t('Apparence')}</h2>
+    <div class="themes" role="radiogroup" aria-label={t('Style de couleurs')}>
       {#each THEMES as theme (theme.id)}
         <button class="theme" role="radio" aria-checked={prefs.theme === theme.id} onclick={() => chooseTheme(theme.id)}>
           <!-- Drawn in its own colors: data-theme applies the style to this preview only. -->
@@ -70,50 +133,91 @@
               <span class="tick"><Icon name="check" size={13} stroke={2.6} /></span>
             {/if}
           </span>
-          <span class="theme-name">{theme.name}</span>
+          <span class="theme-name">{t(theme.name)}</span>
         </button>
       {/each}
     </div>
   </section>
 
   <section class="card glass spot" use:spotlight>
-    <h2 class="card-title">Général</h2>
+    <h2 class="card-title">{t('Général')}</h2>
     <ul>
       <li>
         <div>
-          <div class="name">Lancer avec Windows</div>
-          <div class="hint">L'appli démarre discrètement près de l'horloge pour ne rien manquer de ta journée.</div>
+          <div class="name">{t('Langue')}</div>
+          <div class="hint">{t("Celle de l'interface, des notifications et de la page de pause des sites.")}</div>
         </div>
-        <Switch checked={autostart} label="Lancer avec Windows" onchange={toggleAutostart} />
+        <Segmented bind:value={lang} options={LANGUAGES} />
       </li>
       <li>
         <div>
-          <div class="name">Volume des sons</div>
-          <div class="hint">De petits sons confirment chaque action. Tout à gauche : silence.</div>
+          <div class="name">{t('Lancer avec Windows')}</div>
+          <div class="hint">{t("L'appli démarre discrètement près de l'horloge pour ne rien manquer de ta journée.")}</div>
+        </div>
+        <Switch checked={autostart} label={t('Lancer avec Windows')} onchange={toggleAutostart} />
+      </li>
+      <li>
+        <div>
+          <div class="name">{t('Objectif du jour')}</div>
+          <div class="hint">{t("Le temps d'écran que tu te fixes. Chronos te prévient un quart d'heure avant, puis quand tu l'atteins.")}</div>
+        </div>
+        <div class="volume">
+          <Icon name="target" size={18} />
+          <Slider
+            value={goal}
+            max={600}
+            step={30}
+            label={t('Objectif du jour')}
+            valuetext={goal > 0 ? formatMinutes(goal) : t('Aucun')}
+            oninput={previewGoal}
+            onchange={commitGoal}
+          />
+          <span class="level">{goal > 0 ? formatMinutes(goal) : t('Aucun')}</span>
+        </div>
+      </li>
+      <li>
+        <div>
+          <div class="name">{t('Volume des sons')}</div>
+          <div class="hint">{t('De petits sons confirment chaque action. Tout à gauche : silence.')}</div>
         </div>
         <div class="volume">
           <Icon name={prefs.volume > 0 ? 'sound' : 'mute'} size={18} />
           <Slider
             value={prefs.volume}
             step={5}
-            label="Volume des sons"
-            valuetext={prefs.volume > 0 ? `${prefs.volume} %` : 'Muet'}
+            label={t('Volume des sons')}
+            valuetext={prefs.volume > 0 ? `${prefs.volume} %` : t('Muet')}
             oninput={previewVolume}
             onchange={previewVolume}
           />
-          <span class="level">{prefs.volume > 0 ? `${prefs.volume} %` : 'Muet'}</span>
+          <span class="level">{prefs.volume > 0 ? `${prefs.volume} %` : t('Muet')}</span>
         </div>
       </li>
     </ul>
   </section>
 
+  <ActivitiesCard />
+
+  <AccountCard />
+
+  <BrowsersCard />
+
   <section class="card glass spot" use:spotlight>
-    <h2 class="card-title">Confidentialité</h2>
+    <h2 class="card-title">{t('Confidentialité')}</h2>
     <p class="text">
-      L'appli enregistre seulement le nom des logiciels que tu utilises et le temps passé dessus.
-      Jamais le contenu de tes fenêtres, ni ce que tu tapes. Tout reste sur ce PC, tes tâches
-      aussi : rien n'est envoyé sur Internet.
+      {t("L'appli enregistre seulement le nom des logiciels et des sites que tu utilises, et le temps passé dessus. Jamais le contenu de tes fenêtres, ni ce que tu tapes. Tout reste sur ce PC, tes tâches aussi. Avec un compte, seule une copie chiffrée sur ce PC part sur le serveur : personne ne peut la lire.")}
     </p>
+    <ul class="after-text">
+      <li>
+        <div>
+          <div class="name">{t('Logos des sites')}</div>
+          <div class="hint">
+            {t('Chronos télécharge une fois le logo de chaque site, directement depuis ce site et sans cookies. Désactivé : les initiales reviennent.')}
+          </div>
+        </div>
+        <Switch checked={siteIcons} label={t('Logos des sites')} onchange={toggleSiteIcons} />
+      </li>
+    </ul>
   </section>
 </div>
 
@@ -168,11 +272,15 @@
     line-height: 1.55;
     color: var(--fg-2);
   }
+  .after-text {
+    margin-top: 10px;
+    border-top: 0.5px solid var(--line);
+  }
 
   /* Volume */
   .volume {
     display: grid;
-    grid-template-columns: 18px 180px 44px;
+    grid-template-columns: 18px 180px 52px;
     align-items: center;
     gap: 12px;
     color: var(--fg-2);

@@ -30,6 +30,9 @@ pub struct LiveStatus {
     pub state: &'static str,
     /// Name of the app or website being counted, if any.
     pub app: Option<String>,
+    /// Its id in `apps` (for the coach's pause reminders).
+    #[serde(skip)]
+    pub app_id: Option<i64>,
 }
 
 impl LiveStatus {
@@ -37,6 +40,7 @@ impl LiveStatus {
         Self {
             state: "starting",
             app: None,
+            app_id: None,
         }
     }
 }
@@ -93,7 +97,7 @@ fn run(conn: Connection, status: Arc<Mutex<LiveStatus>>) {
         match counted {
             Some(Some((app, name))) => {
                 track(&conn, &mut running, app, now);
-                set_status(&status, "active", Some(name));
+                set_status(&status, "active", Some((app, name)));
             }
             Some(None) => {
                 stop(&conn, &mut running);
@@ -105,10 +109,11 @@ fn run(conn: Connection, status: Arc<Mutex<LiveStatus>>) {
     }
 }
 
-fn set_status(status: &Mutex<LiveStatus>, state: &'static str, app: Option<String>) {
+fn set_status(status: &Mutex<LiveStatus>, state: &'static str, app: Option<(i64, String)>) {
     if let Ok(mut live) = status.lock() {
         live.state = state;
-        live.app = app;
+        live.app_id = app.as_ref().map(|(id, _)| *id);
+        live.app = app.map(|(_, name)| name);
     }
 }
 

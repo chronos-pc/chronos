@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { t } from '../lib/i18n.svelte';
   import { spotlight } from '../lib/actions';
-  import { CATEGORIES } from '../lib/categories';
+  import { categoryOf } from '../lib/categories.svelte';
   import { formatMinutes } from '../lib/format';
   import type { Dashboard, Period } from '../lib/types';
 
@@ -20,7 +21,7 @@
 </script>
 
 <section class="card glass spot" use:spotlight>
-  <h2 class="card-title">Rythme <span class="hint">{dash.rhythmLabel}</span></h2>
+  <h2 class="card-title">{t('Rythme')} <span class="hint">{dash.rhythmLabel}</span></h2>
   <!-- Re-created on every period change so the bars grow again. -->
   {#key period}
     <div class="bars">
@@ -30,9 +31,9 @@
           class="bar"
           class:future={bar.future}
           style:height={shown ? `${8 + (bar.minutes / max) * 92}%` : '4px'}
-          style:background={shown && bar.category ? CATEGORIES[bar.category].color : null}
+          style:background={shown && bar.category ? categoryOf(bar.category).color : null}
           style:--i={i}
-          title={`${label(i)} · ${bar.future ? 'à venir' : formatMinutes(bar.minutes)}`}
+          title={`${label(i)} · ${bar.future ? t('à venir') : formatMinutes(bar.minutes)}`}
         ></div>
       {/each}
     </div>
@@ -42,15 +43,15 @@
   </div>
   <div class="tiles">
     <div class="tile">
-      <div class="key">Plus longue session</div>
+      <div class="key">{t('Plus longue session')}</div>
       <div class="number">{formatMinutes(dash.longestMinutes)}</div>
     </div>
     <div class="tile">
-      <div class="key">Changements d'appli</div>
+      <div class="key">{t("Changements d'appli")}</div>
       <div class="number">{dash.switches}</div>
     </div>
     <div class="tile">
-      <div class="key">Applis utilisées</div>
+      <div class="key">{t('Applis utilisées')}</div>
       <div class="number">{dash.appsUsed}</div>
     </div>
   </div>

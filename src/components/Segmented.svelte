@@ -1,4 +1,5 @@
 <script lang="ts" generics="T extends string">
+  import { t } from '../lib/i18n.svelte';
   import { play } from '../lib/sound';
 
   let { value = $bindable(), options }: { value: T; options: { value: T; label: string }[] } = $props();
@@ -21,7 +22,7 @@
       class:on={option.value === value}
       onclick={() => pick(option.value)}
     >
-      {option.label}
+      {t(option.label)}
     </button>
   {/each}
 </div>

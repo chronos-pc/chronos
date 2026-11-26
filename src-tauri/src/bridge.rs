@@ -1,7 +1,8 @@
-//! Bridge with the Firefox extension (native messaging).
+//! Bridge with the browser extension (native messaging), in Firefox, Chrome, Edge and Brave.
 //!
-//! Firefox starts this same executable as `chronos.exe <manifest> <extension id>`
-//! and exchanges JSON messages over stdin/stdout, each prefixed by its length.
+//! Firefox starts this same executable as `chronos.exe <manifest> <extension id>`, Chrome
+//! and its cousins as `chronos.exe chrome-extension://<id>/` (through cmd.exe); both
+//! exchange JSON messages over stdin/stdout, each prefixed by its length.
 //!
 //! From the extension:
 //! - `{type: "tab", domain, audible}`: the tab in front (written to the database, where
@@ -25,9 +26,21 @@ use std::time::Duration;
 /// Name the extension connects to (`browser.runtime.connectNative`). Like the extension id,
 /// it keeps the app's first name (Temps d'écran) so installed extensions keep working.
 pub const HOST_NAME: &str = "com.tempsecran.bridge";
-/// Only this extension may start the bridge.
+/// Only this extension may start the bridge (Firefox)…
 pub const EXTENSION_ID: &str = "temps-ecran@tempsecran";
-const BROWSER: &str = "firefox";
+/// …and this one in Chrome, Edge and Brave: fixed by the `key` of
+/// extension/chromium/manifest.json.
+pub const CHROMIUM_EXTENSION_ID: &str = "njpkpofbeddjkbfjcgolblkafcllcokg";
+/// Registry keys where Chromium browsers look for native apps.
+const CHROMIUM_HOSTS: [&str; 3] = [
+    r"Software\Google\Chrome\NativeMessagingHosts",
+    r"Software\Microsoft\Edge\NativeMessagingHosts",
+    r"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts",
+];
+/// Setting prefix: last message from each browser's extension (unix seconds).
+const SEEN_PREFIX: &str = "bridge_seen:";
+/// The extension reports every 5 s: quiet longer than this means it is gone.
+const CONNECTED_SECS: i64 = 20;
 /// Firefox caps messages to a native app at 1 MB; ours are tiny.
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 /// How often the paused sites are checked (schedules start, quotas run out…).
@@ -75,13 +88,29 @@ enum Signal {
     Closed,
 }
 
-/// Firefox passes the manifest path, then the extension id.
+/// Firefox passes the manifest path, then the extension id; Chromium browsers the
+/// extension's origin.
 pub fn is_native_messaging_launch(args: &[String]) -> bool {
-    args.iter().skip(1).any(|arg| arg == EXTENSION_ID)
+    args.iter()
+        .skip(1)
+        .any(|arg| arg == EXTENSION_ID || arg.starts_with("chrome-extension://"))
 }
 
-/// Runs until Firefox closes the connection (browser closed, extension disabled).
-pub fn serve(db_path: &Path) -> Result<(), Box<dyn Error>> {
+/// Which browser started the bridge ("firefox", "chrome", "edge", "brave"): Firefox is
+/// told by its arguments, the others by the program that launched us (Chrome goes
+/// through cmd.exe, hence a few generations up).
+pub fn launching_browser(args: &[String]) -> &'static str {
+    if args.iter().any(|arg| arg == EXTENSION_ID) {
+        return "firefox";
+    }
+    crate::platform::ancestor_exes(4)
+        .iter()
+        .find_map(|exe| categories::browser_of(exe))
+        .unwrap_or("chrome")
+}
+
+/// Runs until the browser closes the connection (browser closed, extension disabled).
+pub fn serve(db_path: &Path, browser: &'static str) -> Result<(), Box<dyn Error>> {
     let conn = db::open(db_path)?;
     let mut output = io::stdout().lock();
     write_message(
@@ -95,7 +124,7 @@ pub fn serve(db_path: &Path) -> Result<(), Box<dyn Error>> {
     std::thread::spawn(move || {
         let result = db::open(&reader_path).map_err(|e| e.to_string()).and_then(|conn| {
             let changed = signals.clone();
-            relay(&conn, &mut io::stdin().lock(), || {
+            relay(&conn, browser, &mut io::stdin().lock(), || {
                 let _ = changed.send(Signal::Changed);
             })
             .map_err(|e| e.to_string())
@@ -108,6 +137,8 @@ pub fn serve(db_path: &Path) -> Result<(), Box<dyn Error>> {
 
     let mut sent: Option<Vec<SitePause>> = None;
     loop {
+        // The pause page shows the reasons in the interface's language.
+        crate::i18n::load(&conn);
         let sites = site_pauses(&conn)?;
         if sent.as_ref() != Some(&sites) {
             write_message(&mut output, &json!({ "type": "blocked", "sites": sites }))?;
@@ -119,8 +150,40 @@ pub fn serve(db_path: &Path) -> Result<(), Box<dyn Error>> {
         }
     }
     // The tab is no longer known: the tracker falls back to counting the browser itself.
-    db::clear_browser_tab(&conn, BROWSER)?;
+    db::clear_browser_tab(&conn, browser)?;
     Ok(())
+}
+
+/// A browser's extension, for "Navigateurs" in Réglages.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserLink {
+    /// "firefox", "chrome", "edge", "brave"
+    pub id: &'static str,
+    pub name: &'static str,
+    /// Last news from its extension (unix seconds), if any.
+    pub last_seen: Option<i64>,
+    /// News under 20 s old.
+    pub connected: bool,
+}
+
+pub fn browser_links(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<BrowserLink>> {
+    let now = tracker::unix_now();
+    let mut links = Vec::new();
+    for (id, name) in [("firefox", "Firefox"), ("chrome", "Google Chrome"), ("edge", "Microsoft Edge"), ("brave", "Brave")] {
+        let seen = db::int_setting(conn, &format!("{SEEN_PREFIX}{id}"))?;
+        // Brave only once it has been used: few people have it.
+        if id == "brave" && seen == 0 {
+            continue;
+        }
+        links.push(BrowserLink {
+            id,
+            name,
+            last_seen: (seen > 0).then_some(seen),
+            connected: seen > 0 && now - seen <= CONNECTED_SECS,
+        });
+    }
+    Ok(links)
 }
 
 /// Websites paused right now.
@@ -149,6 +212,7 @@ fn site_pauses(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<SitePause>> 
 /// the paused sites may have changed.
 fn relay(
     conn: &rusqlite::Connection,
+    browser: &str,
     input: &mut impl Read,
     mut on_change: impl FnMut(),
 ) -> Result<(), Box<dyn Error>> {
@@ -170,7 +234,8 @@ fn relay(
                     audible,
                     updated: tracker::unix_now(),
                 };
-                db::set_browser_tab(conn, BROWSER, &tab)?;
+                db::set_browser_tab(conn, browser, &tab)?;
+                db::set_int_setting(conn, &format!("{SEEN_PREFIX}{browser}"), tab.updated)?;
             }
             Incoming::Snooze { domain, minutes } => {
                 if let Some(domain) = categories::clean_domain(&domain) {
@@ -208,9 +273,25 @@ fn write_message(output: &mut impl Write, value: &serde_json::Value) -> io::Resu
     output.flush()
 }
 
-/// Tells Firefox where the bridge is: a manifest file next to the database, and a
-/// registry key pointing to it. Rewritten at every launch so it follows the app if it moves.
+/// Tells the browsers where the bridge is: a manifest file next to the database, and a
+/// registry key pointing to it (one manifest for Firefox, one for Chrome, Edge and Brave).
+/// Rewritten at every launch so it follows the app if it moves.
 pub fn register(data_dir: &Path) -> Result<(), Box<dyn Error>> {
+    let chromium_path = data_dir.join("chromium-bridge.json");
+    let chromium = json!({
+        "name": HOST_NAME,
+        "description": "Chronos : temps passé par site",
+        "path": std::env::current_exe()?,
+        "type": "stdio",
+        "allowed_origins": [format!("chrome-extension://{CHROMIUM_EXTENSION_ID}/")],
+    });
+    std::fs::write(&chromium_path, serde_json::to_vec_pretty(&chromium)?)?;
+    #[cfg(windows)]
+    for hosts in CHROMIUM_HOSTS {
+        let key = windows_registry::CURRENT_USER.create(format!("{hosts}\\{HOST_NAME}"))?;
+        key.set_string("", chromium_path.to_string_lossy())?;
+    }
+
     let manifest_path = data_dir.join("firefox-bridge.json");
     let manifest = json!({
         "name": HOST_NAME,
@@ -261,10 +342,15 @@ mod tests {
         let mut stream = frame(r#"{"type":"tab","domain":"WWW.TikTok.com","audible":true}"#);
         stream.extend(frame("not json"));
         stream.extend(frame(r#"{"domain":"youtube.com"}"#)); // version 0.2
-        relay(&conn, &mut stream.as_slice(), || {}).unwrap();
-        let tab = db::browser_tab(&conn, BROWSER).unwrap().unwrap();
+        relay(&conn, "firefox", &mut stream.as_slice(), || {}).unwrap();
+        let tab = db::browser_tab(&conn, "firefox").unwrap().unwrap();
         assert_eq!(tab.domain.as_deref(), Some("youtube.com"));
         assert!(!tab.audible);
+        // The settings page sees Firefox connected, Chrome never used.
+        let links = browser_links(&conn).unwrap();
+        assert!(links.iter().any(|link| link.id == "firefox" && link.connected));
+        assert!(links.iter().any(|link| link.id == "chrome" && link.last_seen.is_none()));
+        assert!(!links.iter().any(|link| link.id == "brave"));
     }
 
     #[test]
@@ -289,7 +375,7 @@ mod tests {
         assert_eq!(site_pauses(&conn).unwrap().len(), 1);
         let mut changes = 0;
         let stream = frame(r#"{"type":"snooze","domain":"instagram.com","minutes":5}"#);
-        relay(&conn, &mut stream.as_slice(), || changes += 1).unwrap();
+        relay(&conn, "edge", &mut stream.as_slice(), || changes += 1).unwrap();
         assert_eq!(changes, 1);
         assert!(site_pauses(&conn).unwrap().is_empty());
     }
@@ -298,6 +384,12 @@ mod tests {
     fn recognizes_launches_by_firefox() {
         let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert!(is_native_messaging_launch(&args(&["app.exe", "C:\\m.json", EXTENSION_ID])));
+        assert!(is_native_messaging_launch(&args(&[
+            "app.exe",
+            "chrome-extension://njpkpofbeddjkbfjcgolblkafcllcokg/",
+            "--parent-window=0",
+        ])));
         assert!(!is_native_messaging_launch(&args(&["app.exe", "--minimized"])));
+        assert_eq!(launching_browser(&args(&["app.exe", "C:\\m.json", EXTENSION_ID])), "firefox");
     }
 }

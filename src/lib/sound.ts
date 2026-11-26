@@ -15,7 +15,8 @@ export type SoundName =
   | 'success'
   | 'pause'
   | 'check'
-  | 'uncheck';
+  | 'uncheck'
+  | 'notice';
 
 /** Volume from 0 (silent) to 100. */
 export const DEFAULT_VOLUME = 70;
@@ -24,6 +25,13 @@ const STORAGE_KEY = 'volume';
 const LEGACY_KEY = 'sound';
 
 let volume = readVolume();
+
+// Another window (the notification card) follows the volume chosen in Réglages.
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key === STORAGE_KEY || event.key === null) volume = readVolume();
+  });
+}
 let live: { context: AudioContext; output: GainNode } | null = null;
 
 function readVolume(): number {
@@ -195,6 +203,11 @@ const SOUNDS: Record<SoundName, (v: Voice) => void> = {
     mallet(v, 494, 0.07, 0.45, 0.55);
   },
   uncheck: (v) => knock(v, 220, 0, 0.5, 0.1),
+  // A notification card appears: two soft notes, like a knock on the door.
+  notice: (v) => {
+    mallet(v, 294, 0, 0.42, 0.45);
+    mallet(v, 440, 0.12, 0.38, 0.7);
+  },
 };
 
 export function play(name: SoundName): void {

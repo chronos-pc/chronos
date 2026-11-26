@@ -1,11 +1,16 @@
 /*
  * Chronos: tells the desktop app which website is in front, and shows a pause
- * page on the websites the user chose to pause.
+ * page on the websites the user chose to pause. The same file runs in Firefox
+ * (extension/firefox) and in Chrome and Edge (copied to extension/chromium by
+ * `npm run ext:sync`).
  * Only the domain is sent (youtube.com): never the full address, the page title or
  * anything from the page. Nothing leaves the computer: the app runs locally and is
  * reached through native messaging.
  */
 'use strict';
+
+/** Firefox names the extension API `browser`, Chrome and Edge `chrome`: same calls. */
+const ext = globalThis.browser ?? globalThis.chrome;
 
 /** Native app name, registered by the desktop app (src-tauri/src/bridge.rs). */
 const HOST = 'com.tempsecran.bridge';
@@ -13,7 +18,7 @@ const HOST = 'com.tempsecran.bridge';
 const HEARTBEAT_MS = 5000;
 /** When the app is not installed yet, try again from time to time. */
 const RETRY_MS = 30000;
-const PAUSE_PAGE = browser.runtime.getURL('blocked.html');
+const PAUSE_PAGE = ext.runtime.getURL('blocked.html');
 
 const state = {
   port: null,
@@ -21,7 +26,7 @@ const state = {
   connected: false,
   /** Last domain reported, for the popup. */
   domain: null,
-  focusedWindow: browser.windows.WINDOW_ID_NONE,
+  focusedWindow: ext.windows.WINDOW_ID_NONE,
   /** Websites paused right now: [{ domain, reason, until }], sent by the app. */
   blocked: [],
 };
@@ -53,12 +58,12 @@ function guard(tab) {
   const pause = pauseFor(domainOf(tab.url));
   if (!pause) return;
   const page = `${PAUSE_PAGE}?domain=${encodeURIComponent(pause.domain)}&url=${encodeURIComponent(tab.url)}`;
-  browser.tabs.update(tab.id, { url: page }).catch(() => {});
+  ext.tabs.update(tab.id, { url: page }).catch(() => {});
 }
 
 /** After the list changed: pause newly paused tabs, give back the ones lifted. */
 async function guardAll() {
-  const tabs = await browser.tabs.query({}).catch(() => []);
+  const tabs = await ext.tabs.query({}).catch(() => []);
   for (const tab of tabs) {
     if (!isPausePage(tab.url)) {
       guard(tab);
@@ -68,14 +73,14 @@ async function guardAll() {
     const domain = params.get('domain');
     const original = params.get('url');
     if (domain && !pauseFor(domain) && original && /^https?:/.test(original)) {
-      browser.tabs.update(tab.id, { url: original }).catch(() => {});
+      ext.tabs.update(tab.id, { url: original }).catch(() => {});
     }
   }
 }
 
 async function activeTab() {
-  if (state.focusedWindow === browser.windows.WINDOW_ID_NONE) return null;
-  const [tab] = await browser.tabs.query({ active: true, windowId: state.focusedWindow });
+  if (state.focusedWindow === ext.windows.WINDOW_ID_NONE) return null;
+  const [tab] = await ext.tabs.query({ active: true, windowId: state.focusedWindow });
   return tab ?? null;
 }
 
@@ -96,7 +101,7 @@ async function report() {
 function connect() {
   let port;
   try {
-    port = browser.runtime.connectNative(HOST);
+    port = ext.runtime.connectNative(HOST);
   } catch {
     setTimeout(connect, RETRY_MS);
     return;
@@ -120,40 +125,46 @@ function connect() {
   report();
 }
 
-browser.windows.onFocusChanged.addListener((windowId) => {
+ext.windows.onFocusChanged.addListener((windowId) => {
   state.focusedWindow = windowId;
   report();
 });
 
-browser.tabs.onActivated.addListener(({ windowId }) => {
+ext.tabs.onActivated.addListener(({ windowId }) => {
   if (windowId === state.focusedWindow) report();
 });
 
-browser.tabs.onUpdated.addListener(
-  (_tabId, changeInfo, tab) => {
-    if (changeInfo.url) guard(tab);
-    if (tab.active && tab.windowId === state.focusedWindow) report();
-  },
-  { properties: ['url', 'audible', 'mutedInfo'] },
-);
+function onTabUpdated(_tabId, changeInfo, tab) {
+  if (changeInfo.url) guard(tab);
+  if (tab.active && tab.windowId === state.focusedWindow) report();
+}
+// Only Firefox can filter the updates it sends; Chrome refuses the extra argument.
+if (globalThis.browser) {
+  ext.tabs.onUpdated.addListener(onTabUpdated, { properties: ['url', 'audible', 'mutedInfo'] });
+} else {
+  ext.tabs.onUpdated.addListener(onTabUpdated);
+}
 
-// Questions from the popup and the pause page.
-browser.runtime.onMessage.addListener((message) => {
+// Questions from the popup and the pause page (answered with sendResponse: the way
+// both Firefox and Chrome understand).
+ext.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message === 'status') {
-    return Promise.resolve({ connected: state.connected, domain: state.domain, paused: state.blocked.length });
+    sendResponse({ connected: state.connected, domain: state.domain, paused: state.blocked.length });
+  } else if (message && message.type === 'pause') {
+    sendResponse(pauseFor(message.domain));
+  } else if (message && message.type === 'snooze') {
+    if (!state.port) {
+      sendResponse(false);
+    } else {
+      // The app lifts the pause, then sends the new list: guardAll gives the page back.
+      state.port.postMessage({ type: 'snooze', domain: message.domain, minutes: message.minutes ?? 5 });
+      sendResponse(true);
+    }
   }
-  if (message && message.type === 'pause') {
-    return Promise.resolve(pauseFor(message.domain));
-  }
-  if (message && message.type === 'snooze' && state.port) {
-    // The app lifts the pause, then sends the new list: guardAll gives the page back.
-    state.port.postMessage({ type: 'snooze', domain: message.domain, minutes: message.minutes ?? 5 });
-    return Promise.resolve(true);
-  }
-  return undefined;
+  return false;
 });
 
-browser.windows
+ext.windows
   .getLastFocused()
   .then((window) => {
     if (window.focused) state.focusedWindow = window.id;

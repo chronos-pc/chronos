@@ -1,0 +1,89 @@
+{
+  "extName": {
+    "message": "Chronos"
+  },
+  "extDescription": {
+    "message": "Tells the Chronos app which website you are on (its name only) to count your time website by website, and pauses the websites you chose."
+  },
+  "pageTitle": {
+    "message": "Website paused"
+  },
+  "pausedTitle": {
+    "message": "This website is paused"
+  },
+  "pausedDomain": {
+    "message": "$DOMAIN$ is paused",
+    "placeholders": {
+      "domain": {
+        "content": "$1",
+        "example": "youtube.com"
+      }
+    }
+  },
+  "pausedTab": {
+    "message": "$DOMAIN$ · paused",
+    "placeholders": {
+      "domain": {
+        "content": "$1",
+        "example": "youtube.com"
+      }
+    }
+  },
+  "paused": {
+    "message": "Paused"
+  },
+  "pauseNote": {
+    "message": "You chose to take a break from this website. Nothing stops you from lifting it for a while."
+  },
+  "unlock": {
+    "message": "Unblock 5 minutes"
+  },
+  "unlocking": {
+    "message": "Unblocking…"
+  },
+  "closeTab": {
+    "message": "Close the tab"
+  },
+  "appSilent": {
+    "message": "The Chronos app doesn't answer. Open it, then try again."
+  },
+  "checking": {
+    "message": "Checking…"
+  },
+  "connected": {
+    "message": "Connected to the app"
+  },
+  "counted": {
+    "message": "Time spent on $DOMAIN$ is counted.",
+    "placeholders": {
+      "domain": {
+        "content": "$1",
+        "example": "youtube.com"
+      }
+    }
+  },
+  "notASite": {
+    "message": "This page isn't a website: it counts as your browser."
+  },
+  "pausedOne": {
+    "message": " 1 website paused right now."
+  },
+  "pausedMany": {
+    "message": " $COUNT$ websites paused right now.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      }
+    }
+  },
+  "appMissing": {
+    "message": "App not found"
+  },
+  "installApp": {
+    "message": "Install the Chronos app and open it once. The extension reconnects by itself."
+  },
+  "privacy": {
+    "message": "Only the name of the website is sent, and only to the app installed on this PC. Never the full address, nor what pages contain. Private windows are not tracked."
+  }
+}

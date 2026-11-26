@@ -1,12 +1,18 @@
+mod activities;
 mod blocking;
 mod bridge;
 mod categories;
+mod coach;
 mod db;
+mod i18n;
 mod enforcer;
 mod identity;
 mod installed;
+mod notices;
 mod platform;
+mod site_icons;
 mod stats;
+mod sync;
 mod tasks;
 mod tracker;
 
@@ -22,6 +28,10 @@ use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 /// Passed when Windows starts the app at login: stay in the tray, no window.
 const START_HIDDEN_FLAG: &str = "--minimized";
 const DB_FILE: &str = "usage.db";
+/// WebView2 options, the same for every window (Windows requires it): Tauri's defaults,
+/// plus sounds allowed without a click (the notification card plays one when it appears).
+pub(crate) const BROWSER_ARGS: &str =
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required";
 /// Setting: start with Windows was switched on once. Windows names the entry after the
 /// app, so the name Chronos needed its own (the key used before was "autostart_initialized").
 const AUTOSTART_SET: &str = "autostart_initialized_chronos";
@@ -42,8 +52,8 @@ fn forget_old_autostart() {
     }
 }
 
-struct AppState {
-    db: Mutex<rusqlite::Connection>,
+pub(crate) struct AppState {
+    pub(crate) db: Mutex<rusqlite::Connection>,
     status: Arc<Mutex<tracker::LiveStatus>>,
     /// Programs listed in the Start menu, built in the background.
     installed: installed::SharedCache,
@@ -69,10 +79,10 @@ fn get_usage(period: stats::Period, state: State<'_, AppState>) -> Result<stats:
 
 #[tauri::command]
 fn set_category(id: i64, category: String, state: State<'_, AppState>) -> Result<(), String> {
-    if !categories::is_valid(&category) {
-        return Err(format!("Catégorie inconnue : {category}"));
-    }
     let conn = database(&state)?;
+    if !activities::exists(&conn, &category).map_err(|error| error.to_string())? {
+        return Err(format!("Activité inconnue : {category}"));
+    }
     match db::set_category(&conn, id, &category) {
         Ok(true) => Ok(()),
         Ok(false) => Err("Élément introuvable".into()),
@@ -139,19 +149,140 @@ fn snooze_block_rule(id: i64, minutes: i64, state: State<'_, AppState>) -> Resul
     }
 }
 
-/// Starts a Focus session; returns when it ends (unix seconds).
+/// Starts a Focus session, on a task or not; returns when it ends (unix seconds).
 #[tauri::command]
-fn start_focus(minutes: i64, state: State<'_, AppState>) -> Result<i64, String> {
+fn start_focus(minutes: i64, task_id: Option<i64>, state: State<'_, AppState>) -> Result<i64, String> {
     let conn = database(&state)?;
-    let until = tracker::unix_now() + minutes.clamp(1, blocking::MAX_FOCUS_MIN) * 60;
-    db::set_focus_until(&conn, until).map_err(|error| error.to_string())?;
-    Ok(until)
+    coach::start_focus(&conn, minutes, task_id, tracker::unix_now()).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
 fn stop_focus(state: State<'_, AppState>) -> Result<(), String> {
     let conn = database(&state)?;
-    db::set_focus_until(&conn, 0).map_err(|error| error.to_string())
+    coach::stop_focus(&conn, tracker::unix_now()).map_err(|error| error.to_string())
+}
+
+/// "Bilan de la semaine": 0 for this week, 1 for the previous one…
+#[tauri::command]
+fn get_week_summary(weeks_ago: u64, state: State<'_, AppState>) -> Result<stats::WeekSummary, String> {
+    let conn = database(&state)?;
+    stats::week_summary(&conn, weeks_ago.min(520)).map_err(|error| error.to_string())
+}
+
+/// Daily goal in minutes (0: none).
+#[tauri::command]
+fn get_goal(state: State<'_, AppState>) -> Result<i64, String> {
+    let conn = database(&state)?;
+    db::int_setting(&conn, stats::GOAL_KEY).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn set_goal(minutes: i64, state: State<'_, AppState>) -> Result<(), String> {
+    let conn = database(&state)?;
+    db::set_int_setting(&conn, stats::GOAL_KEY, minutes.clamp(0, 24 * 60)).map_err(|error| error.to_string())
+}
+
+/// Activities (categories): the four built in and the user's.
+#[tauri::command]
+fn get_activities(state: State<'_, AppState>) -> Result<Vec<activities::Activity>, String> {
+    let conn = database(&state)?;
+    activities::list(&conn).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn save_activity(activity: activities::ActivityInput, state: State<'_, AppState>) -> Result<activities::Activity, String> {
+    let conn = database(&state)?;
+    activities::save(&conn, &activity, tracker::unix_now() * 1000)
+}
+
+/// Its apps and websites go back to "other".
+#[tauri::command]
+fn delete_activity(id: String, state: State<'_, AppState>) -> Result<(), String> {
+    let conn = database(&state)?;
+    activities::delete(&conn, &id, tracker::unix_now() * 1000).map(|_| ())
+}
+
+/// Online sync (the interface encrypts and talks to the server: src/lib/sync.ts).
+#[tauri::command]
+fn sync_export(state: State<'_, AppState>) -> Result<Vec<sync::Record>, String> {
+    let conn = database(&state)?;
+    sync::export(&conn).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn sync_apply(records: Vec<sync::Record>, state: State<'_, AppState>) -> Result<sync::Applied, String> {
+    let conn = database(&state)?;
+    sync::apply(&conn, &records).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn sync_devices(state: State<'_, AppState>) -> Result<Vec<sync::Device>, String> {
+    let conn = database(&state)?;
+    sync::devices(&conn).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn sync_forget(state: State<'_, AppState>) -> Result<(), String> {
+    let conn = database(&state)?;
+    sync::forget_remote(&conn).map_err(|error| error.to_string())
+}
+
+/// "Navigateurs" in Réglages: which extensions talk to the app.
+#[tauri::command]
+fn get_browsers(state: State<'_, AppState>) -> Result<Vec<bridge::BrowserLink>, String> {
+    let conn = database(&state)?;
+    bridge::browser_links(&conn).map_err(|error| error.to_string())
+}
+
+/// Opens the folder of the extension to load in a browser ("firefox" or "chromium").
+/// The installer ships both folders; development builds use the project's.
+#[tauri::command]
+fn open_extension_folder(kind: String, app: AppHandle) -> Result<(), String> {
+    let folder = match kind.as_str() {
+        "firefox" => "firefox",
+        "chromium" => "chromium",
+        _ => return Err("Navigateur inconnu".into()),
+    };
+    let shipped = app
+        .path()
+        .resource_dir()
+        .map(|dir| dir.join("extensions").join(folder))
+        .ok()
+        .filter(|path| path.join("manifest.json").exists());
+    let path = match shipped {
+        Some(path) => path,
+        None if cfg!(debug_assertions) => Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("extension").join(folder),
+        None => return Err("Dossier de l'extension introuvable".into()),
+    };
+    std::process::Command::new("explorer")
+        .arg(&path)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+// The notification card (window "notice"). Async: they may create or move a window.
+#[tauri::command]
+async fn get_notice(app: AppHandle) -> Option<notices::Notice> {
+    notices::current(&app)
+}
+
+#[tauri::command]
+async fn notice_layout(id: u64, height: f64, app: AppHandle) -> Result<(), String> {
+    notices::layout(&app, id, height).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn notice_dismiss(id: u64, app: AppHandle) {
+    notices::dismiss(&app, id);
+}
+
+#[tauri::command]
+async fn notice_action(id: u64, action: String, app: AppHandle) -> Result<(), String> {
+    notices::dismiss(&app, id);
+    let state = app.state::<AppState>();
+    let conn = state.db.lock().map_err(|_| "Base de données indisponible".to_string())?;
+    coach::handle_action(&app, &conn, &action)
 }
 
 #[tauri::command]
@@ -227,6 +358,37 @@ fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
     result.map_err(|error| error.to_string())
 }
 
+/// Website logos downloaded from the websites themselves (on unless switched off).
+#[tauri::command]
+fn get_site_icons(state: State<'_, AppState>) -> Result<bool, String> {
+    let conn = database(&state)?;
+    Ok(site_icons::enabled(&conn))
+}
+
+#[tauri::command]
+fn set_site_icons(enabled: bool, state: State<'_, AppState>) -> Result<(), String> {
+    let conn = database(&state)?;
+    site_icons::set_enabled(&conn, enabled).map_err(|error| error.to_string())
+}
+
+/// The tray menu, in the interface's language.
+fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let open = MenuItem::with_id(app, "open", i18n::tr("Ouvrir", "Open"), true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", i18n::tr("Quitter", "Quit"), true, None::<&str>)?;
+    Menu::with_items(app, &[&open, &quit])
+}
+
+/// Réglages → Langue: the notifications, block reasons and tray menu follow.
+#[tauri::command]
+fn set_language(lang: String, app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let conn = database(&state)?;
+    i18n::set(&conn, &lang).map_err(|error| error.to_string())?;
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        let _ = tray.set_menu(tray_menu(&app).ok());
+    }
+    Ok(())
+}
+
 /// Brings the main window back (from the tray, the taskbar, a second launch, a block notice).
 pub(crate) fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
@@ -272,7 +434,7 @@ pub fn run() {
     // Started by Firefox for the extension: relay the tab in front, no window.
     if bridge::is_native_messaging_launch(&args) {
         let _ = std::fs::create_dir_all(&data_dir);
-        if let Err(error) = bridge::serve(&db_path) {
+        if let Err(error) = bridge::serve(&db_path, bridge::launching_browser(&args)) {
             eprintln!("bridge: {error}");
         }
         return;
@@ -304,6 +466,47 @@ pub fn run() {
             }
             return;
         }
+        // Development helpers for scripts/test-sync.ts: the sync's database half, on any file.
+        if let Some(i) = args.iter().position(|arg| arg == "--sync-export") {
+            let Some(path) = args.get(i + 1) else { return };
+            match db::open(Path::new(path)).and_then(|conn| sync::export(&conn)) {
+                Ok(records) => println!("{}", serde_json::to_string(&records).unwrap_or_default()),
+                Err(error) => eprintln!("{error}"),
+            }
+            return;
+        }
+        if let Some(i) = args.iter().position(|arg| arg == "--sync-apply") {
+            let (Some(path), Some(file)) = (args.get(i + 1), args.get(i + 2)) else { return };
+            let records: Vec<sync::Record> = match std::fs::read_to_string(file).map(|json| serde_json::from_str(&json)) {
+                Ok(Ok(records)) => records,
+                _ => {
+                    eprintln!("enregistrements illisibles");
+                    return;
+                }
+            };
+            match db::open(Path::new(path)).and_then(|conn| sync::apply(&conn, &records)) {
+                Ok(applied) => println!("{}", serde_json::to_string(&applied).unwrap_or_default()),
+                Err(error) => eprintln!("{error}"),
+            }
+            return;
+        }
+        // Development helper: download websites' logos as PNG tiles into a folder.
+        if let Some(i) = args.iter().position(|arg| arg == "--fetch-icon") {
+            let Some(folder) = args.get(i + 1) else { return };
+            site_icons::init_com();
+            for domain in &args[i + 2..] {
+                let start = std::time::Instant::now();
+                match site_icons::fetch(domain) {
+                    Some(png) => {
+                        let path = Path::new(folder).join(format!("{domain}.png"));
+                        let saved = std::fs::write(&path, &png).is_ok();
+                        println!("{domain:<24} {:>6} o  {:?}  {}", png.len(), start.elapsed(), if saved { "enregistré" } else { "non enregistré" });
+                    }
+                    None => println!("{domain:<24} aucun logo  {:?}", start.elapsed()),
+                }
+            }
+            return;
+        }
         if let Some(i) = args.iter().position(|arg| arg == "--dump-dashboard") {
             let period = args.get(i + 1).map(String::as_str).unwrap_or("day");
             if let Err(error) = dump_dashboard(&db_path, period) {
@@ -318,6 +521,8 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main_window(app)
         }))
+        .manage(notices::Notices::default())
+        .manage(coach::CoachState::default())
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             Some(vec![START_HIDDEN_FLAG]),
@@ -333,6 +538,7 @@ pub fn run() {
 
             std::fs::create_dir_all(&data_dir)?;
             let conn = db::open(&db_path)?;
+            i18n::load(&conn);
 
             if !cfg!(debug_assertions) {
                 // The installed app starts with Windows by default (the user can turn it off).
@@ -352,6 +558,8 @@ pub fn run() {
             let status = Arc::new(Mutex::new(tracker::LiveStatus::starting()));
             tracker::spawn(db::open(&db_path)?, status.clone())?;
             enforcer::spawn(db::open(&db_path)?, app.handle().clone())?;
+            site_icons::spawn(db::open(&db_path)?)?;
+            coach::spawn(db::open(&db_path)?, app.handle().clone(), status.clone())?;
             let installed = installed::SharedCache::default();
             installed::refresh(&installed); // ready by the time the user opens "Ajouter"
             app.manage(AppState {
@@ -361,9 +569,7 @@ pub fn run() {
             });
 
             // Tray icon: the app keeps tracking while its window is closed.
-            let open = MenuItem::with_id(app, "open", "Ouvrir", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Quitter", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &quit])?;
+            let menu = tray_menu(app.handle())?;
             let mut tray = TrayIconBuilder::with_id("main-tray")
                 .tooltip("Chronos")
                 .menu(&menu)
@@ -423,7 +629,26 @@ pub fn run() {
             clear_done_tasks,
             get_status,
             get_autostart,
-            set_autostart
+            set_autostart,
+            get_site_icons,
+            set_site_icons,
+            get_week_summary,
+            get_goal,
+            set_goal,
+            get_notice,
+            notice_layout,
+            notice_dismiss,
+            notice_action,
+            get_browsers,
+            open_extension_folder,
+            sync_export,
+            sync_apply,
+            sync_devices,
+            sync_forget,
+            get_activities,
+            save_activity,
+            delete_activity,
+            set_language
         ])
         .run(context)
         .expect("error while running tauri application");

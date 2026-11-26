@@ -3,19 +3,19 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Site en pause</title>
+    <title data-i18n="pageTitle">Site en pause</title>
     <link rel="stylesheet" href="blocked.css" />
   </head>
   <body>
     <div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
     <main class="card">
       <img class="logo" src="icons/icon-128.png" alt="" width="64" height="64" />
-      <h1 id="title">Ce site est en pause</h1>
+      <h1 id="title" data-i18n="pausedTitle">Ce site est en pause</h1>
       <p class="reason" id="reason"></p>
-      <p class="note">Tu as choisi de faire une pause avec ce site. Rien ne t'empêche de la lever un moment.</p>
+      <p class="note" data-i18n="pauseNote">Tu as choisi de faire une pause avec ce site. Rien ne t'empêche de la lever un moment.</p>
       <div class="actions">
-        <button class="ghost" id="unlock" type="button">Débloquer 5 minutes</button>
-        <button class="primary" id="close" type="button">Fermer l'onglet</button>
+        <button class="ghost" id="unlock" type="button" data-i18n="unlock">Débloquer 5 minutes</button>
+        <button class="primary" id="close" type="button" data-i18n="closeTab">Fermer l'onglet</button>
       </div>
       <p class="status" id="status" role="status"></p>
     </main>

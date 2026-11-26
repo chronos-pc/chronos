@@ -1,0 +1,89 @@
+{
+  "extName": {
+    "message": "Chronos"
+  },
+  "extDescription": {
+    "message": "Indique à l'appli Chronos le site que tu regardes (son nom seulement) pour compter ton temps site par site, et met en pause les sites que tu as choisis."
+  },
+  "pageTitle": {
+    "message": "Site en pause"
+  },
+  "pausedTitle": {
+    "message": "Ce site est en pause"
+  },
+  "pausedDomain": {
+    "message": "$DOMAIN$ est en pause",
+    "placeholders": {
+      "domain": {
+        "content": "$1",
+        "example": "youtube.com"
+      }
+    }
+  },
+  "pausedTab": {
+    "message": "$DOMAIN$ · en pause",
+    "placeholders": {
+      "domain": {
+        "content": "$1",
+        "example": "youtube.com"
+      }
+    }
+  },
+  "paused": {
+    "message": "En pause"
+  },
+  "pauseNote": {
+    "message": "Tu as choisi de faire une pause avec ce site. Rien ne t'empêche de la lever un moment."
+  },
+  "unlock": {
+    "message": "Débloquer 5 minutes"
+  },
+  "unlocking": {
+    "message": "Déblocage…"
+  },
+  "closeTab": {
+    "message": "Fermer l'onglet"
+  },
+  "appSilent": {
+    "message": "L'appli Chronos ne répond pas. Ouvre-la, puis réessaie."
+  },
+  "checking": {
+    "message": "Vérification…"
+  },
+  "connected": {
+    "message": "Connecté à l'appli"
+  },
+  "counted": {
+    "message": "Le temps passé sur $DOMAIN$ est compté.",
+    "placeholders": {
+      "domain": {
+        "content": "$1",
+        "example": "youtube.com"
+      }
+    }
+  },
+  "notASite": {
+    "message": "Cette page n'est pas un site : elle compte comme ton navigateur."
+  },
+  "pausedOne": {
+    "message": " 1 site en pause en ce moment."
+  },
+  "pausedMany": {
+    "message": " $COUNT$ sites en pause en ce moment.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      }
+    }
+  },
+  "appMissing": {
+    "message": "Appli introuvable"
+  },
+  "installApp": {
+    "message": "Installe l'appli Chronos et lance-la une fois. L'extension se reconnecte toute seule."
+  },
+  "privacy": {
+    "message": "Seul le nom du site est transmis, et seulement à l'appli installée sur ce PC. Jamais l'adresse complète, ni le contenu des pages. Les fenêtres privées ne sont pas suivies."
+  }
+}

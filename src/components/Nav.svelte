@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../lib/i18n.svelte';
   import Icon from './Icon.svelte';
   import logo from '../assets/app-icon.svg';
   import { play } from '../lib/sound';
@@ -17,7 +18,7 @@
   }
 </script>
 
-<nav class="nav glass" aria-label="Navigation principale">
+<nav class="nav glass" aria-label={t('Navigation principale')}>
   <img class="logo" src={logo} alt="" width="44" height="44" draggable="false" />
   <div class="items">
     <div class="pill" style:transform={`translateY(${index * STEP}px)`}></div>
@@ -25,9 +26,9 @@
       <button
         class="item"
         class:on={view.id === active}
-        aria-label={view.label}
+        aria-label={t(view.label)}
         aria-current={view.id === active ? 'page' : undefined}
-        title={view.label}
+        title={t(view.label)}
         onclick={() => select(view.id)}
       >
         <Icon name={view.icon} size={22} />

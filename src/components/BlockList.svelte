@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { plural } from '../lib/i18n.svelte';
+  import { t } from '../lib/i18n.svelte';
   import AppIcon from './AppIcon.svelte';
   import Switch from './Switch.svelte';
   import { spotlight } from '../lib/actions';
@@ -17,11 +19,11 @@
 
 <section class="card glass spot" use:spotlight>
   <h2 class="card-title">
-    Blocages
-    <button class="link" onclick={onopen}>{rules.length > 0 ? 'Tout voir' : 'Ajouter'}</button>
+    {t('Blocages')}
+    <button class="link" onclick={onopen}>{rules.length > 0 ? t('Tout voir') : t('Ajouter')}</button>
   </h2>
   {#if rules.length === 0}
-    <p class="empty">Rien n'est en pause. Choisis des sites ou des logiciels à mettre en pause quand tu veux te concentrer.</p>
+    <p class="empty">{t("Rien n'est en pause. Choisis des sites ou des logiciels à mettre en pause quand tu veux te concentrer.")}</p>
   {:else}
     <ul>
       {#each rules.slice(0, SHOWN) as rule (rule.id)}
@@ -31,12 +33,12 @@
             <div class="name">{rule.name}</div>
             <div class="rule" class:on={rule.active}>{ruleStatus(rule)}</div>
           </div>
-          <Switch checked={rule.enabled} label={`Activer le blocage de ${rule.name}`} onchange={() => ontoggle(rule)} />
+          <Switch checked={rule.enabled} label={t('Activer le blocage de {name}', { name: rule.name })} onchange={() => ontoggle(rule)} />
         </li>
       {/each}
     </ul>
     {#if rules.length > SHOWN}
-      <button class="more" onclick={onopen}>+ {rules.length - SHOWN} autre{rules.length - SHOWN > 1 ? 's' : ''}</button>
+      <button class="more" onclick={onopen}>+ {plural(rules.length - SHOWN, '{n} autre', '{n} autres')}</button>
     {/if}
   {/if}
 </section>
