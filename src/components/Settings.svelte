@@ -205,7 +205,7 @@
   <section class="card glass spot" use:spotlight>
     <h2 class="card-title">{t('Confidentialité')}</h2>
     <p class="text">
-      {t("L'appli enregistre seulement le nom des logiciels et des sites que tu utilises, et le temps passé dessus. Jamais le contenu de tes fenêtres, ni ce que tu tapes. Tout reste sur ce PC, tes tâches aussi. Avec un compte, seule une copie chiffrée sur ce PC part sur le serveur : personne ne peut la lire.")}
+      {t("L'appli enregistre seulement le nom des logiciels et des sites que tu utilises, et le temps passé dessus. Jamais le contenu de tes fenêtres, ni ce que tu tapes. Tout reste sur ce PC, tes tâches aussi : rien de tout cela n'est envoyé sur Internet.")}
     </p>
     <ul class="after-text">
       <li>

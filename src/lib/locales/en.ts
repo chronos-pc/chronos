@@ -279,8 +279,8 @@ export const EN: Record<string, string> = {
   'De petits sons confirment chaque action. Tout à gauche : silence.': 'Small sounds confirm each action. All the way left: silence.',
   Muet: 'Muted',
   Confidentialité: 'Privacy',
-  "L'appli enregistre seulement le nom des logiciels et des sites que tu utilises, et le temps passé dessus. Jamais le contenu de tes fenêtres, ni ce que tu tapes. Tout reste sur ce PC, tes tâches aussi. Avec un compte, seule une copie chiffrée sur ce PC part sur le serveur : personne ne peut la lire.":
-    'The app only records the names of the apps and websites you use, and the time spent on them. Never what your windows show, nor what you type. Everything stays on this PC, your tasks too. With an account, only a copy encrypted on this PC goes to the server: nobody can read it.',
+  "L'appli enregistre seulement le nom des logiciels et des sites que tu utilises, et le temps passé dessus. Jamais le contenu de tes fenêtres, ni ce que tu tapes. Tout reste sur ce PC, tes tâches aussi : rien de tout cela n'est envoyé sur Internet.":
+    'The app only records the names of the apps and websites you use, and the time spent on them. Never what your windows show, nor what you type. Everything stays on this PC, your tasks too: none of it is sent over the Internet.',
   'Logos des sites': 'Website logos',
   'Chronos télécharge une fois le logo de chaque site, directement depuis ce site et sans cookies. Désactivé : les initiales reviennent.':
     'Chronos downloads each website’s logo once, straight from that website and without cookies. Off: the initials come back.',
@@ -315,6 +315,9 @@ export const EN: Record<string, string> = {
 
   // ---- Account
   Compte: 'Account',
+  Bientôt: 'Coming soon',
+  "Les comptes ne sont pas encore disponibles. Ils permettront de retrouver tes tâches, tes blocages et ton objectif sur tous tes PC. En attendant, tout fonctionne sur ce PC, sans compte.":
+    'Accounts are not available yet. They will bring your tasks, blocks and goal to all your PCs. Until then, everything works on this PC, without an account.',
   'Retrouve tes tâches, tes blocages et ton objectif sur tous tes PC, et le temps passé sur chacun. Tout est chiffré sur ce PC avec ton mot de passe : même le serveur ne peut rien lire.':
     'Find your tasks, blocks and goal on all your PCs, and the time spent on each. Everything is encrypted on this PC with your password: even the server can read nothing.',
   'Créer un compte': 'Create an account',

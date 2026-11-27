@@ -11,6 +11,7 @@
   import { showToast } from '../lib/toast.svelte';
   import {
     account,
+    ACCOUNTS_AVAILABLE,
     DEFAULT_SERVER,
     deleteAccount,
     fetchDevices,
@@ -179,6 +180,13 @@
         {confirmDelete ? t('Confirmer la suppression') : t('Supprimer le compte')}
       </button>
     </div>
+  {:else if !ACCOUNTS_AVAILABLE}
+    <div class="soon">
+      <span class="badge">{t('Bientôt')}</span>
+      <p class="intro">
+        {t("Les comptes ne sont pas encore disponibles. Ils permettront de retrouver tes tâches, tes blocages et ton objectif sur tous tes PC. En attendant, tout fonctionne sur ce PC, sans compte.")}
+      </p>
+    </div>
   {:else}
     <p class="intro">
       {t('Retrouve tes tâches, tes blocages et ton objectif sur tous tes PC, et le temps passé sur chacun. Tout est chiffré sur ce PC avec ton mot de passe : même le serveur ne peut rien lire.')}
@@ -244,6 +252,19 @@
 {/if}
 
 <style>
+  .soon {
+    display: grid;
+    justify-items: start;
+    gap: 10px;
+  }
+  .badge {
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--blue-soft);
+    color: var(--blue);
+    font-size: var(--fs-caption);
+    font-weight: 600;
+  }
   .intro,
   .note {
     margin: 0;

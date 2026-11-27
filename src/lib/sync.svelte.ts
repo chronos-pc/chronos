@@ -6,8 +6,13 @@
 import { exchange, openSession, request, ServerError, type Applied, type Session, type SyncRecord } from './sync-core';
 import { isTauri } from './window';
 
-/** Address of the official server, once it is online. Empty: the user types one. */
+/** Address of the official server, once it is online. */
 export const DEFAULT_SERVER = '';
+/**
+ * Accounts are offered once the official server is online (DEFAULT_SERVER set). Until
+ * then Réglages says they are coming; everything else works without them.
+ */
+export const ACCOUNTS_AVAILABLE = DEFAULT_SERVER !== '';
 const STORE = 'sync';
 const EVERY_MS = 2 * 60_000;
 const AFTER_CHANGE_MS = 4_000;
