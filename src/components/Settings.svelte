@@ -5,6 +5,7 @@
   import AccountCard from './AccountCard.svelte';
   import ActivitiesCard from './ActivitiesCard.svelte';
   import BrowsersCard from './BrowsersCard.svelte';
+  import UpdatesCard from './UpdatesCard.svelte';
   import Icon from './Icon.svelte';
   import Slider from './Slider.svelte';
   import Switch from './Switch.svelte';
@@ -201,6 +202,8 @@
   <AccountCard />
 
   <BrowsersCard />
+
+  <UpdatesCard />
 
   <section class="card glass spot" use:spotlight>
     <h2 class="card-title">{t('Confidentialité')}</h2>

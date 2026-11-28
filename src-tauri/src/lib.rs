@@ -15,6 +15,7 @@ mod stats;
 mod sync;
 mod tasks;
 mod tracker;
+mod updates;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -162,6 +163,13 @@ fn stop_focus(state: State<'_, AppState>) -> Result<(), String> {
     coach::stop_focus(&conn, tracker::unix_now()).map_err(|error| error.to_string())
 }
 
+/// "Évolution": `count` steps of screen time (unit) ending with the one holding `end` (now when null).
+#[tauri::command]
+fn get_timeline(unit: stats::Unit, end: Option<i64>, count: u32, state: State<'_, AppState>) -> Result<stats::Timeline, String> {
+    let conn = database(&state)?;
+    stats::timeline(&conn, unit, end, count).map_err(|error| error.to_string())
+}
+
 /// "Bilan de la semaine": 0 for this week, 1 for the previous one…
 #[tauri::command]
 fn get_week_summary(weeks_ago: u64, state: State<'_, AppState>) -> Result<stats::WeekSummary, String> {
@@ -193,6 +201,13 @@ fn get_activities(state: State<'_, AppState>) -> Result<Vec<activities::Activity
 fn save_activity(activity: activities::ActivityInput, state: State<'_, AppState>) -> Result<activities::Activity, String> {
     let conn = database(&state)?;
     activities::save(&conn, &activity, tracker::unix_now() * 1000)
+}
+
+/// Brings back the built-in activities deleted; returns how many.
+#[tauri::command]
+fn restore_activities(state: State<'_, AppState>) -> Result<usize, String> {
+    let conn = database(&state)?;
+    activities::restore_built_in(&conn, tracker::unix_now() * 1000).map_err(|error| error.to_string())
 }
 
 /// Its apps and websites go back to "other".
@@ -378,6 +393,31 @@ fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     Menu::with_items(app, &[&open, &quit])
 }
 
+/// Réglages → Mises à jour.
+#[tauri::command]
+fn get_update_info(app: AppHandle, state: State<'_, AppState>) -> Result<updates::UpdateInfo, String> {
+    let auto = updates::auto(&*database(&state)?);
+    Ok(updates::info(&app, auto))
+}
+
+#[tauri::command]
+async fn check_update(app: AppHandle) -> Result<updates::UpdateInfo, String> {
+    updates::check(&app).await?;
+    let auto = updates::auto(&*app.state::<AppState>().db.lock().map_err(|_| "Base de données indisponible".to_string())?);
+    Ok(updates::info(&app, auto))
+}
+
+/// Downloads, checks and installs: the app closes and starts again in its new version.
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Result<(), String> {
+    updates::install(&app).await
+}
+
+#[tauri::command]
+fn set_auto_update(enabled: bool, state: State<'_, AppState>) -> Result<(), String> {
+    updates::set_auto(&*database(&state)?, enabled).map_err(|error| error.to_string())
+}
+
 /// Réglages → Langue: the notifications, block reasons and tray menu follow.
 #[tauri::command]
 fn set_language(lang: String, app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
@@ -522,6 +562,8 @@ pub fn run() {
             show_main_window(app)
         }))
         .manage(notices::Notices::default())
+        .manage(updates::UpdateState::default())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(coach::CoachState::default())
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
@@ -567,6 +609,7 @@ pub fn run() {
                 status,
                 installed,
             });
+            updates::spawn(app.handle().clone());
 
             // Tray icon: the app keeps tracking while its window is closed.
             let menu = tray_menu(app.handle())?;
@@ -633,6 +676,7 @@ pub fn run() {
             get_site_icons,
             set_site_icons,
             get_week_summary,
+            get_timeline,
             get_goal,
             set_goal,
             get_notice,
@@ -648,7 +692,12 @@ pub fn run() {
             get_activities,
             save_activity,
             delete_activity,
-            set_language
+            restore_activities,
+            set_language,
+            get_update_info,
+            check_update,
+            install_update,
+            set_auto_update
         ])
         .run(context)
         .expect("error while running tauri application");

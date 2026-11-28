@@ -11,6 +11,10 @@ pub const COLORS: [&str; 8] = ["#ff9f0a", "#ffd60a", "#30d158", "#40c8e0", "#0a8
 const MAX_CUSTOM: usize = 12;
 const MAX_NAME: usize = 30;
 pub const BUILT_IN: [&str; 4] = ["work", "social", "video", "other"];
+/** Where the apps of a deleted activity go: it always exists. */
+pub const FALLBACK: &str = "other";
+/** Built-in activities as created: whether each counts toward the goal. */
+const BUILT_IN_GOAL: [bool; 4] = [false, true, true, true];
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -125,10 +129,10 @@ pub fn save(conn: &Connection, input: &ActivityInput, now_ms: i64) -> Result<Act
     Ok(Activity { id, name: Some(name), color: Some(color), in_goal: input.in_goal, builtin: false })
 }
 
-/// Deletes an activity of the user's: its apps and websites go back to "other".
+/// Deletes an activity, built-in or not, except "other": its apps and websites go there.
 pub fn delete(conn: &Connection, id: &str, now_ms: i64) -> Result<bool, String> {
-    if BUILT_IN.contains(&id) {
-        return Err("Les activités de base ne peuvent pas être supprimées".into());
+    if id == FALLBACK {
+        return Err("« Autre » reste toujours : c'est là que vont les logiciels et sites sans activité".into());
     }
     let sql = |error: rusqlite::Error| error.to_string();
     let removed = remove(conn, id).map_err(sql)?;
@@ -144,8 +148,24 @@ pub fn delete(conn: &Connection, id: &str, now_ms: i64) -> Result<bool, String> 
 
 /// Removes an activity (no trace for the sync): its apps go back to "other".
 pub fn remove(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
+    if id == FALLBACK {
+        return Ok(false);
+    }
     conn.execute("UPDATE apps SET category = 'other' WHERE category = ?1", [id])?;
     Ok(conn.execute("DELETE FROM categories WHERE id = ?1", [id])? > 0)
+}
+
+/// Brings back the built-in activities deleted (as they were at first). Returns how many.
+pub fn restore_built_in(conn: &Connection, now_ms: i64) -> rusqlite::Result<usize> {
+    let mut restored = 0;
+    for (position, (id, in_goal)) in BUILT_IN.iter().zip(BUILT_IN_GOAL).enumerate() {
+        restored += conn.execute(
+            "INSERT OR IGNORE INTO categories (id, in_goal, position, updated) VALUES (?1, ?2, ?3, ?4)",
+            params![id, in_goal, position as i64, now_ms],
+        )?;
+        conn.execute("DELETE FROM sync_deleted WHERE kind = 'category' AND key = ?1", [id])?;
+    }
+    Ok(restored)
 }
 
 /// Modification time of an activity (0: never changed, or unknown).
@@ -158,8 +178,13 @@ pub fn updated(conn: &Connection, id: &str) -> rusqlite::Result<i64> {
 
 /// Writes an activity received from another PC (with its time).
 pub fn put(conn: &Connection, id: &str, name: Option<&str>, color: Option<&str>, in_goal: bool, updated: i64) -> rusqlite::Result<()> {
-    if BUILT_IN.contains(&id) {
-        conn.execute("UPDATE categories SET in_goal = ?2, updated = ?3 WHERE id = ?1", params![id, in_goal, updated])?;
+    if let Some(position) = BUILT_IN.iter().position(|built_in| *built_in == id) {
+        // Created again if it had been deleted here.
+        conn.execute(
+            "INSERT INTO categories (id, in_goal, position, updated) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(id) DO UPDATE SET in_goal = excluded.in_goal, updated = excluded.updated",
+            params![id, in_goal, position as i64, updated],
+        )?;
         return Ok(());
     }
     conn.execute(
@@ -190,7 +215,29 @@ mod tests {
         // Only the goal switch of a built-in activity changes.
         let work = save(&conn, &input(Some("work"), "Boulot", "#000000", true), 5).unwrap();
         assert!(work.in_goal && work.name.is_none());
-        assert!(delete(&conn, "work", 6).is_err());
+    }
+
+    #[test]
+    fn every_activity_can_go_except_other_and_built_in_ones_come_back() {
+        let conn = db::open_in_memory().unwrap();
+        let site = db::ensure_site(&conn, "youtube.com", "video").unwrap();
+        for id in ["work", "social", "video"] {
+            assert!(delete(&conn, id, 1).unwrap());
+        }
+        assert!(delete(&conn, "other", 1).is_err());
+        assert_eq!(list(&conn).unwrap().len(), 1);
+        assert_eq!(db::apps(&conn).unwrap()[&site].category, "other");
+        // A new app guessed as "work" lands in "other" while "work" is gone.
+        let code = db::insert_app(
+            &conn,
+            &db::NewApp { path: "c:\\code.exe".into(), kind: db::APP, exe: "code.exe".into(), name: "Code".into(), category: "work", icon: None },
+        )
+        .unwrap();
+        assert_eq!(db::apps(&conn).unwrap()[&code].category, "other");
+        assert_eq!(restore_built_in(&conn, 2).unwrap(), 3);
+        let all = list(&conn).unwrap();
+        assert_eq!(all.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), BUILT_IN);
+        assert!(!all[0].in_goal);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t } from '../lib/i18n.svelte';
   import Icon from './Icon.svelte';
-  import logo from '../assets/app-icon.svg';
+  import AppLogo from './AppLogo.svelte';
   import { play } from '../lib/sound';
   import { VIEWS, type View } from '../lib/views';
 
@@ -19,7 +19,7 @@
 </script>
 
 <nav class="nav glass" aria-label={t('Navigation principale')}>
-  <img class="logo" src={logo} alt="" width="44" height="44" draggable="false" />
+  <div class="logo"><AppLogo size={44} /></div>
   <div class="items">
     <div class="pill" style:transform={`translateY(${index * STEP}px)`}></div>
     {#each VIEWS as view (view.id)}
@@ -52,10 +52,6 @@
     width: 44px;
     height: 44px;
     margin-top: 4px;
-  }
-  /* The black and white style has no color at all, logo included. */
-  :global([data-theme='mono']) .logo {
-    filter: grayscale(1);
   }
   .items {
     position: relative;

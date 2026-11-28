@@ -1,17 +1,31 @@
 <script lang="ts">
-  /* Réglages → Activités: which ones count toward the daily goal, and the user's own
-     activities (create, edit, delete). */
+  /* Réglages → Activités: which ones count toward the daily goal; create, edit (the
+     user's own) and delete any of them but "Autre", where their apps go. */
   import { slide } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import ActivityForm from './ActivityForm.svelte';
   import Icon from './Icon.svelte';
   import Switch from './Switch.svelte';
   import { spotlight } from '../lib/actions';
-  import { deleteActivity, fetchActivities, saveActivity } from '../lib/api';
+  import { deleteActivity, fetchActivities, restoreActivities, saveActivity } from '../lib/api';
   import { activities, categoryList, setActivities } from '../lib/categories.svelte';
   import { t } from '../lib/i18n.svelte';
   import { play } from '../lib/sound';
   import { showToast } from '../lib/toast.svelte';
+
+  const BUILT_IN = ['work', 'social', 'video', 'other'];
+  /** Some built-in activity was deleted: offer to bring them back. */
+  const builtInMissing = $derived(BUILT_IN.some((id) => !activities.list.some((a) => a.id === id)));
+
+  async function restore() {
+    try {
+      await restoreActivities();
+      setActivities(await fetchActivities());
+      play('success');
+    } catch (error) {
+      showToast(t(String(error)), 'close', 'var(--fg-2)');
+    }
+  }
 
   /** The activity being edited ('new' for the creation form). */
   let editing = $state<string | null>(null);
@@ -65,6 +79,8 @@
             <button class="icon" title={t('Modifier')} aria-label={t('Modifier')} onclick={() => (editing = editing === category.id ? null : category.id)}>
               <Icon name="pencil" size={15} />
             </button>
+          {/if}
+          {#if category.id !== 'other'}
             <button
               class="icon danger"
               class:confirm={confirming === category.id}
@@ -106,6 +122,10 @@
       <Icon name="plus" size={16} stroke={2.4} />{t('Ajouter une activité')}
     </button>
   {/if}
+  {#if builtInMissing}
+    <button class="add restore" onclick={restore}>{t('Rétablir les activités de base')}</button>
+  {/if}
+  <p class="note">{t('« Autre » reste toujours : les logiciels et sites d\'une activité supprimée y vont.')}</p>
 </section>
 
 <style>
@@ -172,6 +192,14 @@
   }
   .edit {
     padding: 4px 0 16px;
+  }
+  .note {
+    margin: 10px 0 0;
+    font-size: var(--fs-caption);
+    color: var(--fg-3);
+  }
+  .restore {
+    color: var(--fg-2);
   }
   .add {
     display: flex;

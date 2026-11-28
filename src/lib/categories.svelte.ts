@@ -50,9 +50,9 @@ const DEFAULTS: Activity[] = [
 
 export const activities = $state<{ list: Activity[] }>({ list: DEFAULTS });
 
-/** A color of the user's, as the chosen style shows it (greys in Noir & blanc). */
+/** A color of the user's, as the chosen style shows it (muted in Noir & blanc). */
 function styled(hex: string): string {
-  return prefs.theme === 'mono' ? `oklch(from ${hex} l 0 0)` : hex;
+  return prefs.theme === 'mono' ? `oklch(from ${hex} max(l, 0.72) calc(c * 0.3) h)` : hex;
 }
 
 function describe(activity: Activity): Category {

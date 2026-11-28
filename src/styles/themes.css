@@ -37,6 +37,10 @@
   --green-edge: rgba(48, 209, 88, 0.4);
   --knob-on: #ffffff;
   --red: #ff453a;
+  --logo-1: #4a4a55;
+  --logo-2: #ffffff;
+  --logo-3: #c56bff;
+  --logo-4: #7a6cff;
 }
 
 /* Black and white: graphite clouds, categories from white to mid gray. */
@@ -45,15 +49,16 @@
   --halo-1: #8e8e93;
   --halo-2: #e5e5ea;
   --halo-3: #48484a;
-  /* Four clearly separate grey levels: without hue, lightness alone tells them apart. */
-  --cat-work: #ffffff;
-  --cat-social: #a9a9ae;
-  --cat-video: #6a6a70;
-  --cat-other: #3f3f44;
-  --tile-work: #2c2c2e;
-  --tile-social: #262628;
-  --tile-video: #212123;
-  --tile-other: #1c1c1e;
+  /* Muted colors (little saturation, same brightness): calm, yet the activities stay
+     apart in every chart, and they still glow. */
+  --cat-work: #d4c6a2;
+  --cat-social: #c9a6b3;
+  --cat-video: #a7abd0;
+  --cat-other: #a2b9b0;
+  --tile-work: #2b2822;
+  --tile-social: #2b2427;
+  --tile-video: #24252d;
+  --tile-other: #222927;
   --heat-1: rgba(245, 245, 247, 0.12);
   --heat-2: rgba(245, 245, 247, 0.26);
   --heat-3: rgba(245, 245, 247, 0.46);
@@ -67,6 +72,10 @@
   --green-edge: rgba(245, 245, 247, 0.38);
   --knob-on: #1c1c1e;
   --red: #d1d1d6;
+  --logo-1: #4a4a50;
+  --logo-2: #ffffff;
+  --logo-3: #c7c7cc;
+  --logo-4: #8e8e93;
 }
 
 /* Ocean: teal, blue and indigo. */
@@ -96,6 +105,10 @@
   --green-edge: rgba(45, 212, 191, 0.4);
   --knob-on: #ffffff;
   --red: #ff6b6b;
+  --logo-1: #3f4a55;
+  --logo-2: #ffffff;
+  --logo-3: #40c8e0;
+  --logo-4: #2f7bff;
 }
 
 /* Dusk: amber, coral and violet. */
@@ -125,6 +138,10 @@
   --green-edge: rgba(255, 181, 71, 0.4);
   --knob-on: #ffffff;
   --red: #ff5f57;
+  --logo-1: #554a4a;
+  --logo-2: #ffffff;
+  --logo-3: #ff9a5c;
+  --logo-4: #ff4f8b;
 }
 
 /* Forest: emerald, lime and teal, with a straw yellow. */
@@ -154,4 +171,8 @@
   --green-edge: rgba(76, 214, 138, 0.4);
   --knob-on: #ffffff;
   --red: #ff6b5e;
+  --logo-1: #46524b;
+  --logo-2: #ffffff;
+  --logo-3: #9be07a;
+  --logo-4: #2fb8a0;
 }

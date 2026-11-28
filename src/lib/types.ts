@@ -182,6 +182,34 @@ export interface WeekSummary {
   hasEarlier: boolean;
 }
 
+/** Step of the "Évolution" chart's time axis. */
+export type TimeUnit = 'second' | 'minute' | 'hour' | 'day' | 'week' | 'month' | 'year';
+
+/** The "Évolution" chart (see src-tauri/src/stats.rs, `timeline`). */
+export interface Timeline {
+  /** Start of each step, then the end of the last one (unix seconds). */
+  edges: number[];
+  activities: { id: string; seconds: number[] }[];
+  total: number[];
+  /** Without the activities left out of the daily goal. */
+  counted: number[];
+  now: number;
+  /** Start of the first session ever recorded. */
+  first: number | null;
+  hasEarlier: boolean;
+}
+
+/** Réglages → Mises à jour (see src-tauri/src/updates.rs). */
+export interface UpdateInfo {
+  current: string;
+  /** A release page is set: updates can be checked. */
+  configured: boolean;
+  auto: boolean;
+  /** Newer version found by the last check. */
+  available: string | null;
+  notes: string | null;
+}
+
 /** A browser's extension, for Réglages → Navigateurs (see src-tauri/src/bridge.rs). */
 export interface BrowserLink {
   id: 'firefox' | 'chrome' | 'edge' | 'brave';

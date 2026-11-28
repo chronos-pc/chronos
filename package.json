@@ -1,7 +1,7 @@
 {
   "name": "chronos",
   "private": true,
-  "version": "0.6.1",
+  "version": "0.7.1",
   "description": "Chronos : suivi du temps d'écran, blocage d'applications et de sites, et tâches, pour Windows.",
   "license": "MIT",
   "type": "module",
@@ -17,7 +17,8 @@
     "ext:sign:firefox": "web-ext sign --source-dir extension/firefox --channel unlisted --artifacts-dir dist/extensions",
     "server": "node server/server.mjs",
     "test:sync": "node scripts/test-sync.ts",
-    "ext:build:firefox": "web-ext build --source-dir extension/firefox --artifacts-dir dist/extensions --overwrite-dest"
+    "ext:build:firefox": "web-ext build --source-dir extension/firefox --artifacts-dir dist/extensions --overwrite-dest",
+    "release": "node scripts/release.mjs"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.2",

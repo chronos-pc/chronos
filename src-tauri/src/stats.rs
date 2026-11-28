@@ -250,6 +250,141 @@ pub struct WeekSummary {
     pub has_earlier: bool,
 }
 
+/// Size of a step on the "Évolution" chart's time axis.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Unit {
+    Second,
+    Minute,
+    Hour,
+    Day,
+    Week,
+    Month,
+    Year,
+}
+
+/// Most steps sent at once (the interface asks for 1,800 at most).
+pub const MAX_STEPS: u32 = 4000;
+
+impl Unit {
+    /// Start of the step `k` steps after the one holding `at` (k ≤ 0 goes back).
+    fn start(self, at: chrono::DateTime<Local>, k: i64) -> i64 {
+        let ts = at.timestamp();
+        let today = at.date_naive();
+        let shift_months = |first: NaiveDate, months: i64| {
+            if months >= 0 {
+                first + Months::new(months as u32)
+            } else {
+                first - Months::new((-months) as u32)
+            }
+        };
+        let shift_days = |day: NaiveDate, days: i64| {
+            if days >= 0 {
+                day + Days::new(days as u64)
+            } else {
+                day - Days::new((-days) as u64)
+            }
+        };
+        match self {
+            Unit::Second => ts + k,
+            Unit::Minute => ts - ts.rem_euclid(60) + k * 60,
+            Unit::Hour => local_ts(today, chrono::Timelike::hour(&at)) + k * 3600,
+            Unit::Day => local_ts(shift_days(today, k), 0),
+            Unit::Week => local_ts(shift_days(monday(today), 7 * k), 0),
+            Unit::Month => local_ts(shift_months(today.with_day(1).expect("first day"), k), 0),
+            Unit::Year => local_ts(
+                shift_months(NaiveDate::from_ymd_opt(today.year(), 1, 1).expect("1 January"), 12 * k),
+                0,
+            ),
+        }
+    }
+}
+
+/// One activity's seconds on each step of the chart.
+#[derive(Debug, Serialize)]
+pub struct ActivitySeries {
+    pub id: String,
+    pub seconds: Vec<i64>,
+}
+
+/// The "Évolution" chart: screen time step by step.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Timeline {
+    /// Start of each step, then the end of the last one (unix seconds): steps + 1 values.
+    pub edges: Vec<i64>,
+    pub activities: Vec<ActivitySeries>,
+    pub total: Vec<i64>,
+    /// Without the activities left out of the daily goal.
+    pub counted: Vec<i64>,
+    pub now: i64,
+    /// Start of the first session ever recorded: how far back the chart can go.
+    pub first: Option<i64>,
+    /// Something was recorded before the first step: the chart can go further back.
+    pub has_earlier: bool,
+}
+
+/// `count` steps (at most `MAX_STEPS`) ending with the one holding `end`: the current
+/// step when `end` is None or not past yet.
+pub fn timeline(conn: &Connection, unit: Unit, end: Option<i64>, count: u32) -> rusqlite::Result<Timeline> {
+    let now = Local::now();
+    let at = end
+        .filter(|ts| *ts < now.timestamp())
+        .and_then(|ts| Local.timestamp_opt(ts, 0).earliest())
+        .unwrap_or(now);
+    timeline_at(conn, unit, at, count, now.timestamp())
+}
+
+fn timeline_at(conn: &Connection, unit: Unit, at: chrono::DateTime<Local>, count: u32, now_ts: i64) -> rusqlite::Result<Timeline> {
+    let count = i64::from(count.clamp(1, MAX_STEPS));
+    let edges: Vec<i64> = (1 - count..=1).map(|k| unit.start(at, k)).collect();
+    let steps = edges.len() - 1;
+
+    let apps = db::apps(conn)?;
+    let activities = Activities::load(conn)?;
+    let mut per_activity = vec![vec![0i64; steps]; activities.ids.len().max(1)];
+    let until = edges[steps].min(now_ts);
+    if until > edges[0] {
+        for session in db::sessions_between(conn, edges[0], until)? {
+            let activity = activities.of_app(&apps, session.app_id);
+            // First step the session reaches, then onward while they overlap.
+            let mut i = edges.partition_point(|edge| *edge <= session.start).saturating_sub(1);
+            while i < steps && edges[i] < session.end.min(until) {
+                per_activity[activity][i] += overlap(session.start, session.end.min(until), edges[i], edges[i + 1]);
+                i += 1;
+            }
+        }
+    }
+    let total = (0..steps).map(|i| per_activity.iter().map(|series| series[i]).sum()).collect();
+    let counted = (0..steps)
+        .map(|i| {
+            per_activity
+                .iter()
+                .zip(&activities.in_goal)
+                .filter(|(_, counted)| **counted)
+                .map(|(series, _)| series[i])
+                .sum()
+        })
+        .collect();
+    let first: Option<i64> = conn.query_row("SELECT MIN(started) FROM sessions", [], |row| row.get(0))?;
+    let has_earlier = first.is_some_and(|first| first < edges[0]);
+    Ok(Timeline {
+        activities: activities
+            .ids
+            .iter()
+            .cloned()
+            .zip(per_activity)
+            .map(|(id, seconds)| ActivitySeries { id, seconds })
+            .collect(),
+        edges,
+        total,
+        counted,
+        now: now_ts,
+        first,
+        has_earlier,
+    })
+}
+
 /// The week `weeks_ago` weeks before the current one (0: this week).
 pub fn week_summary(conn: &Connection, weeks_ago: u64) -> rusqlite::Result<WeekSummary> {
     let now = Local::now();
@@ -532,6 +667,61 @@ fn base64(data: &[u8]) -> String {
 mod tests {
     use super::*;
     use db::Session;
+
+    #[test]
+    fn the_timeline_cuts_sessions_at_each_step() {
+        let conn = db::open_in_memory().unwrap();
+        let video = db::ensure_site(&conn, "youtube.com", "video").unwrap();
+        let work = db::ensure_site(&conn, "github.com", "work").unwrap();
+        let moment = Local::now();
+        let now = moment.timestamp();
+        let minute = now - now.rem_euclid(60);
+        // 90 s of video across two minutes, then 30 s of work in the current minute.
+        db::start_session(&conn, video, minute - 120 + 30, minute - 120 + 120).unwrap();
+        db::start_session(&conn, work, minute, minute + 30.min(now - minute)).unwrap();
+        let line = timeline_at(&conn, Unit::Minute, moment, 120, now).unwrap();
+        let steps = line.total.len();
+        assert_eq!(steps, 120);
+        assert_eq!(line.edges.len(), 121);
+        assert_eq!(line.edges[steps - 1], minute);
+        assert_eq!(line.total[steps - 3], 30); // 30 s at the end of that minute…
+        assert_eq!(line.total[steps - 2], 60); // …then the whole next one
+        let video_series = &line.activities.iter().find(|a| a.id == "video").unwrap().seconds;
+        assert_eq!(video_series[steps - 3] + video_series[steps - 2], 90);
+        // Work is out of the goal: the counted series leaves it out.
+        assert_eq!(line.counted[steps - 1], 0);
+        assert!(!line.has_earlier);
+        assert_eq!(line.first, Some(minute - 90));
+    }
+
+    #[test]
+    fn the_timeline_can_end_in_the_past_but_not_in_the_future() {
+        let conn = db::open_in_memory().unwrap();
+        let video = db::ensure_site(&conn, "youtube.com", "video").unwrap();
+        let now = Local::now().timestamp();
+        let minute = now - now.rem_euclid(60);
+        let at = |ts: i64| Local.timestamp_opt(ts, 0).unwrap();
+        // One minute of video, ten minutes ago.
+        db::start_session(&conn, video, minute - 600, minute - 540).unwrap();
+
+        // Five steps ending with the minute that holds `end`.
+        let line = timeline_at(&conn, Unit::Minute, at(minute - 541), 5, now).unwrap();
+        assert_eq!(line.edges, (0..6).map(|i| minute - 840 + i * 60).collect::<Vec<_>>());
+        assert_eq!(line.total, vec![0, 0, 0, 0, 60]);
+        assert!(!line.has_earlier);
+        // Before the session: nothing earlier. After it: the session is earlier.
+        let before = timeline_at(&conn, Unit::Minute, at(minute - 601), 3, now).unwrap();
+        assert_eq!(before.total, vec![0, 0, 0]);
+        assert!(!before.has_earlier);
+        let after = timeline_at(&conn, Unit::Minute, at(minute - 480), 1, now).unwrap();
+        assert!(after.has_earlier);
+        assert_eq!(after.first, Some(minute - 600));
+
+        // A future end, or none, puts the current step last; one step at least, MAX_STEPS at most.
+        assert_eq!(timeline(&conn, Unit::Minute, Some(now + 86_400), 3).unwrap().edges[2], minute);
+        assert_eq!(timeline(&conn, Unit::Minute, None, 0).unwrap().total.len(), 1);
+        assert_eq!(timeline(&conn, Unit::Second, None, 99_999).unwrap().total.len(), MAX_STEPS as usize);
+    }
 
     #[test]
     fn overlap_clips_to_the_window() {

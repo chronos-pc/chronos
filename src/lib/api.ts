@@ -3,7 +3,7 @@
  * the screens show example data instead.
  */
 import type { Activity, CategoryId } from './categories.svelte';
-import { mockDashboard, mockUsage, mockWeek, preview, previewActivities, previewGoal, previewTasks, setMockCategory } from './mock';
+import { mockDashboard, mockTimeline, mockUsage, mockWeek, preview, previewActivities, previewGoal, previewTasks, setMockCategory } from './mock';
 import type {
   AppBlocked,
   BlockCandidate,
@@ -13,7 +13,10 @@ import type {
   Period,
   RuleInput,
   Task,
+  Timeline,
+  TimeUnit,
   TrackerStatus,
+  UpdateInfo,
   Usage,
   WeekSummary,
 } from './types';
@@ -163,9 +166,19 @@ export function saveActivity(activity: {
   return withSync(isTauri ? call<Activity>('save_activity', { activity }) : previewCall(() => previewActivities.save(activity)));
 }
 
+/** Brings back the built-in activities deleted. */
+export function restoreActivities(): Promise<number> {
+  return withSync(isTauri ? call<number>('restore_activities') : previewCall(() => previewActivities.restore()));
+}
+
 /** Its apps and websites go back to "other". */
 export function deleteActivity(id: string): Promise<void> {
   return withSync(isTauri ? call<void>('delete_activity', { id }) : previewCall(() => previewActivities.remove(id)));
+}
+
+/** "Évolution": `count` steps of screen time ending with the one holding `end` (now when null). */
+export function fetchTimeline(unit: TimeUnit, end: number | null, count: number): Promise<Timeline> {
+  return isTauri ? call<Timeline>('get_timeline', { unit, end, count }) : Promise.resolve(mockTimeline(unit, end, count));
 }
 
 /** "Bilan de la semaine": 0 for this week, 1 for the previous one… */
@@ -187,6 +200,34 @@ export async function onAppEvent<T = unknown>(name: string, handler: (payload: T
   if (!isTauri) return () => {};
   const { listen } = await import('@tauri-apps/api/event');
   return listen<T>(name, (event) => handler(event.payload));
+}
+
+/* ---------- Updates of the app ---------- */
+
+let previewAuto = true;
+
+export function fetchUpdateInfo(): Promise<UpdateInfo> {
+  return isTauri
+    ? call<UpdateInfo>('get_update_info')
+    : Promise.resolve({ current: '0.6.2', configured: false, auto: previewAuto, available: null, notes: null });
+}
+
+/** Asks the release page; resolves with what it found. */
+export function checkUpdate(): Promise<UpdateInfo> {
+  return isTauri ? call<UpdateInfo>('check_update') : fetchUpdateInfo();
+}
+
+/** Downloads, checks and installs: the app closes and starts again. */
+export function installUpdate(): Promise<void> {
+  return isTauri ? call<void>('install_update') : Promise.reject("Disponible dans l'application installée");
+}
+
+export function saveAutoUpdate(enabled: boolean): Promise<void> {
+  return isTauri
+    ? call<void>('set_auto_update', { enabled })
+    : previewCall(() => {
+        previewAuto = enabled;
+      });
 }
 
 /** Which browser extensions talk to the app. */

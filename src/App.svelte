@@ -18,6 +18,7 @@
   import Settings from './components/Settings.svelte';
   import SummarySheet from './components/SummarySheet.svelte';
   import TasksView from './components/TasksView.svelte';
+  import TrendsView from './components/TrendsView.svelte';
   import TitleBar from './components/TitleBar.svelte';
   import Toast from './components/Toast.svelte';
   import TopList from './components/TopList.svelte';
@@ -411,6 +412,8 @@
           />
         {:else if view === 'history'}
           <HistoryView {revision} onedit={editCategory} />
+        {:else if view === 'trends'}
+          <TrendsView />
         {:else}
           <Settings />
         {/if}

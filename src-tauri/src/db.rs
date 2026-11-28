@@ -330,9 +330,12 @@ pub struct NewApp {
     pub icon: Option<Vec<u8>>,
 }
 
+/// A new app or website; an activity the user deleted becomes "other".
 pub fn insert_app(conn: &Connection, app: &NewApp) -> rusqlite::Result<i64> {
     conn.execute(
-        "INSERT INTO apps (path, kind, exe, name, category, icon) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO apps (path, kind, exe, name, category, icon)
+         VALUES (?1, ?2, ?3, ?4,
+                 CASE WHEN EXISTS (SELECT 1 FROM categories WHERE id = ?5) THEN ?5 ELSE 'other' END, ?6)",
         params![app.path, app.kind, app.exe, app.name, app.category, app.icon],
     )?;
     Ok(conn.last_insert_rowid())

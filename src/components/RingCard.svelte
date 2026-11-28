@@ -107,7 +107,7 @@
       <div class="goal" class:over={over > 0}>
         <div class="goal-line">
           <span>
-            {t('Objectif {time}', { time: formatMinutes(goal) })}{#if outOfGoal.length}<em> · {t('hors {names}', { names: outOfGoal.join(', ') })}</em>{/if}
+            {t('Objectif {time}', { time: formatMinutes(goal) })}{#if outOfGoal.length}<em>&nbsp;· {t('hors {names}', { names: outOfGoal.join(', ') })}</em>{/if}
           </span>
           <span class="value">
             {over > 0 ? t('dépassé de {time}', { time: formatMinutes(over) }) : t('reste {time}', { time: formatMinutes(goal - counted) })}

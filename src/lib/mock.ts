@@ -14,10 +14,13 @@ import type {
   Period,
   RuleInput,
   Task,
+  Timeline,
+  TimeUnit,
   TopApp,
   Usage,
   WeekSummary,
 } from './types';
+import { stepNumber, stepStart } from './timeline';
 
 /* ---------- Blocking (preview: a simplified copy of src-tauri/src/blocking.rs) ---------- */
 
@@ -380,6 +383,44 @@ export function mockDashboard(period: Period): Dashboard {
   return { ...dash, goalMinutes: goal > 0 ? goal : null, goalCountedMinutes: counted };
 }
 
+/* ---------- "Évolution" (preview): made-up but steady figures ---------- */
+
+export function mockTimeline(unit: TimeUnit, end: number | null, count: number): Timeline {
+  const now = Math.floor(Date.now() / 1000);
+  const last = stepNumber(unit, end !== null && end < now ? end : now);
+  const edges = Array.from({ length: count + 1 }, (_, i) => stepStart(unit, last - count + 1 + i));
+  const first = now - 400 * 86_400;
+  const list = previewActivities.list();
+  const activities = list.map((activity) => ({ id: activity.id, seconds: [] as number[] }));
+  for (let i = 0; i < count; i++) {
+    const n = stepNumber(unit, edges[i]);
+    // Slow swings: one app for a while in the seconds view, busy afternoons in the hours one…
+    const slow = n / (unit === 'second' ? 40 : unit === 'minute' ? 14 : 3.2);
+    const wave = 0.55 + 0.3 * Math.sin(slow) + 0.15 * Math.sin(slow * 2.3);
+    const base = unit === 'second' ? 1.4 : unit === 'minute' ? 0.95 : unit === 'hour' ? 0.5 : 0.2;
+    // Only the part of the step already gone by (the current one is still filling up).
+    const elapsed = Math.max(0, Math.min(edges[i + 1], now) - edges[i]);
+    const onScreen = Math.round(elapsed * Math.max(0, Math.min(1, base * wave)));
+    // Split between the activities, whole seconds only (largest remainders first).
+    const weights = list.map((_, k) => 0.2 + Math.sin(slow * 0.7 + k * 1.9) ** 2);
+    const sum = weights.reduce((a, b) => a + b, 0);
+    const exact = weights.map((w) => (onScreen * w) / sum);
+    const whole = exact.map(Math.floor);
+    let left = onScreen - whole.reduce((a, b) => a + b, 0);
+    const order = exact.map((x, k) => [x - Math.floor(x), k] as const).sort((a, b) => b[0] - a[0]);
+    for (const [, k] of order) {
+      if (left-- <= 0) break;
+      whole[k] += 1;
+    }
+    whole.forEach((seconds, k) => activities[k].seconds.push(seconds));
+  }
+  const total = edges.slice(0, -1).map((_, i) => activities.reduce((sum, a) => sum + a.seconds[i], 0));
+  const counted = edges
+    .slice(0, -1)
+    .map((_, i) => activities.reduce((sum, a, k) => sum + (list[k].inGoal ? a.seconds[i] : 0), 0));
+  return { edges, activities, total, counted, now, first, hasEarlier: first < edges[0] };
+}
+
 /* ---------- Activities (preview) ---------- */
 
 let activityList: Activity[] = [
@@ -412,10 +453,22 @@ export const previewActivities = {
     return { ...created };
   },
   remove(id: string): void {
-    activityList = activityList.filter((a) => a.id !== id || a.builtin);
+    if (id === 'other') throw "« Autre » reste toujours : c'est là que vont les logiciels et sites sans activité";
+    activityList = activityList.filter((a) => a.id !== id);
     for (const list of [...Object.values(PREVIEW).map((d) => d.top), ...Object.values(USAGE).map((u) => u.items)]) {
       for (const item of list) if (item.category === id) item.category = 'other';
     }
+  },
+  restore(): number {
+    const defaults: Activity[] = [
+      { id: 'work', name: null, color: null, inGoal: false, builtin: true },
+      { id: 'social', name: null, color: null, inGoal: true, builtin: true },
+      { id: 'video', name: null, color: null, inGoal: true, builtin: true },
+      { id: 'other', name: null, color: null, inGoal: true, builtin: true },
+    ];
+    const missing = defaults.filter((d) => !activityList.some((a) => a.id === d.id));
+    activityList = [...defaults.map((d) => activityList.find((a) => a.id === d.id) ?? d), ...activityList.filter((a) => !a.builtin)];
+    return missing.length;
   },
 };
 

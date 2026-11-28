@@ -323,9 +323,7 @@ fn apply_category(conn: &Connection, record: &Record) -> rusqlite::Result<Merge>
         return Ok(Merge::Skipped);
     }
     if record.deleted {
-        if !activities::BUILT_IN.contains(&record.key.as_str()) {
-            activities::remove(conn, &record.key)?;
-        }
+        activities::remove(conn, &record.key)?;
         conn.execute(
             "INSERT OR REPLACE INTO sync_deleted (kind, key, updated) VALUES ('category', ?1, ?2)",
             params![record.key, record.updated],

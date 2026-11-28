@@ -1,6 +1,6 @@
 [package]
 name = "chronos"
-version = "0.6.1"
+version = "0.7.1"
 description = "Chronos : suivi du temps d'écran, blocage d'applications et de sites, tâches"
 authors = ["Les contributeurs de Chronos"]
 license = "MIT"
@@ -28,6 +28,7 @@ chrono = "0.4.45"
 png = "0.18.1"
 tauri-plugin-autostart = "2.7.0"
 tauri-plugin-single-instance = "2.5.5"
+tauri-plugin-updater = "2"
 
 # Lighter debug builds: faster to link and smaller on disk.
 [profile.dev]

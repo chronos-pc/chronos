@@ -345,6 +345,14 @@ pub fn handle_action(app: &AppHandle, conn: &Connection, action: &str) -> Result
             );
         }
         "break" => start_break(conn, id, now).map_err(|e| e.to_string())?,
+        "update" => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(error) = crate::updates::install(&app).await {
+                    log::warn!("update install: {error}");
+                }
+            });
+        }
         "focus" => {
             start_focus(conn, FOCUS_TASK_MIN, (id > 0).then_some(id), now).map_err(|e| e.to_string())?;
         }
