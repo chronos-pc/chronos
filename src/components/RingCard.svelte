@@ -38,6 +38,8 @@
 
   const list = $derived(categoryList());
   const sum = $derived(list.reduce((acc, c) => acc + (byCategory[c.id] ?? 0), 0));
+  /** The legend names only the activities used during the period. */
+  const used = $derived(list.filter((c) => (byCategory[c.id] ?? 0) > 0));
   /** Activities left out of the goal, named under it. */
   const outOfGoal = $derived(list.filter((c) => !c.inGoal).map((c) => c.label));
 
@@ -95,12 +97,14 @@
     </div>
     <div class="side">
     <ul class="legend">
-      {#each list as category (category.id)}
+      {#each used as category (category.id)}
         <li>
           <span class="dot" style:background={category.color} style:color={category.color}></span>
           <span>{category.label}</span>
           <span class="value">{formatMinutes(byCategory[category.id] ?? 0)}</span>
         </li>
+      {:else}
+        <li class="none">{t("Rien d'enregistré pour l'instant.")}</li>
       {/each}
     </ul>
     {#if goal}
@@ -239,6 +243,10 @@
     grid-template-columns: 10px minmax(0, 1fr) auto;
     align-items: center;
     gap: 10px;
+  }
+  .legend li.none {
+    display: block;
+    color: var(--fg-2);
   }
   .dot {
     width: 10px;

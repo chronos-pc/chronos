@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Permissions de la fenêtre principale (barre de titre personnalisée) et de la carte de notification",
-  "windows": ["main", "notice"],
+  "windows": ["main", "notice-*"],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",

@@ -11,6 +11,9 @@ pub struct ForegroundApp {
     /// A hidden window can hold the focus (e.g. right after launch); the user
     /// then sees another app.
     pub visible: bool,
+    /// The taskbar, the desktop, Alt+Tab… has the focus and no large app window shows
+    /// under it: no app is in use.
+    pub shell: bool,
 }
 
 pub use imp::*;
@@ -20,12 +23,14 @@ mod imp {
     use super::ForegroundApp;
     use std::ffi::c_void;
     use std::mem::size_of;
-    use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
+    use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, WPARAM};
+    use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
         TH32CS_SNAPPROCESS,
     };
     use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
         BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits,
         GetObjectW, HBITMAP, ReleaseDC,
     };
@@ -43,8 +48,10 @@ mod imp {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
     use windows::Win32::UI::Shell::SHDefExtractIconW;
     use windows::Win32::UI::WindowsAndMessaging::{
-        DestroyIcon, EnumChildWindows, EnumWindows, GetForegroundWindow, GetIconInfo,
-        GetWindowThreadProcessId, HICON, ICONINFO, IsWindowVisible, PostMessageW,
+        DestroyIcon, EnumChildWindows, EnumWindows, GWL_EXSTYLE, GWL_STYLE, GetClassNameW,
+        GetForegroundWindow, GetIconInfo, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
+        HICON, ICONINFO, IsIconic, IsWindowVisible, PostMessageW, WS_CAPTION, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
         SPI_GETSCREENSAVERRUNNING, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
         WM_CLOSE,
     };
@@ -59,10 +66,24 @@ mod imp {
         if hwnd.0.is_null() {
             return None;
         }
-        let visible = unsafe { IsWindowVisible(hwnd) }.as_bool();
-        let mut pid = window_pid(hwnd)?;
-        let mut path = process_path(pid);
-        // Store apps live inside ApplicationFrameHost.exe: the real app owns a child window.
+        let pid = window_pid(hwnd)?;
+        let path = process_path(pid);
+        if is_shell(hwnd, path.as_deref()) {
+            // The taskbar or the desktop has the focus (after a click on it, or when a window
+            // in front goes away): the user still watches the app under it if it is big.
+            if let Some(window) = top_app_window().filter(|window| screen_share(*window).0 >= 0.5) {
+                if let Some(behind) = window_pid(window) {
+                    return Some(app_of(window, behind, process_path(behind)));
+                }
+            }
+            return Some(ForegroundApp { pid, path, visible: true, shell: true });
+        }
+        Some(app_of(hwnd, pid, path))
+    }
+
+    /// The app of a window; Store apps live inside ApplicationFrameHost.exe, the real app
+    /// owns a child window.
+    fn app_of(hwnd: HWND, mut pid: u32, mut path: Option<String>) -> ForegroundApp {
         let hosted = path
             .as_deref()
             .is_some_and(|p| p.to_ascii_lowercase().ends_with("\\applicationframehost.exe"));
@@ -72,7 +93,195 @@ mod imp {
                 path = process_path(pid);
             }
         }
-        Some(ForegroundApp { pid, path, visible })
+        let visible = unsafe { IsWindowVisible(hwnd) }.as_bool();
+        ForegroundApp { pid, path, visible, shell: false }
+    }
+
+    /// Shell processes: Start menu and search, notification panels, the emoji keyboard.
+    const SHELL_EXES: [&str; 6] = [
+        "startmenuexperiencehost.exe",
+        "searchhost.exe",
+        "searchapp.exe",
+        "shellexperiencehost.exe",
+        "shellhost.exe",
+        "textinputhost.exe",
+    ];
+    /// Explorer's windows that are not File Explorer: taskbar, desktop, tray, Alt+Tab, menus.
+    const SHELL_CLASSES: [&str; 13] = [
+        "Shell_TrayWnd",
+        "Shell_SecondaryTrayWnd",
+        "Progman",
+        "WorkerW",
+        "NotifyIconOverflowWindow",
+        "TopLevelWindowForOverflowXamlIsland",
+        "XamlExplorerHostIslandWindow",
+        "MultitaskingViewFrame",
+        "TaskListThumbnailWnd",
+        "ForegroundStaging",
+        "Shell_InputSwitchTopLevelWindow",
+        "Xaml_WindowedPopupClass",
+        "#32768",
+    ];
+
+    fn class_name(hwnd: HWND) -> String {
+        let mut buffer = [0u16; 128];
+        let len = unsafe { GetClassNameW(hwnd, &mut buffer) }.max(0) as usize;
+        String::from_utf16_lossy(&buffer[..len])
+    }
+
+    /// A window of Windows itself rather than of an app (File Explorer's windows are an app).
+    fn is_shell(hwnd: HWND, path: Option<&str>) -> bool {
+        let Some(path) = path else { return false };
+        let exe = path.rsplit('\\').next().unwrap_or(path).to_ascii_lowercase();
+        if exe == "explorer.exe" {
+            return SHELL_CLASSES.contains(&class_name(hwnd).as_str());
+        }
+        SHELL_EXES.contains(&exe.as_str())
+    }
+
+    /// A real app window on screen: visible, not minimized, not cloaked (another desktop, a
+    /// suspended Store app), not a tool window or a click-through overlay, not the shell.
+    fn is_app_window(hwnd: HWND) -> bool {
+        unsafe {
+            if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+                return false;
+            }
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+            if ex & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0) != 0 {
+                return false;
+            }
+            let mut cloaked = 0u32;
+            let asked = DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_CLOAKED,
+                &mut cloaked as *mut u32 as *mut c_void,
+                size_of::<u32>() as u32,
+            );
+            if asked.is_ok() && cloaked != 0 {
+                return false;
+            }
+            let mut rect = RECT::default();
+            if GetWindowRect(hwnd, &mut rect).is_err() || rect.right - rect.left < 50 || rect.bottom - rect.top < 50 {
+                return false;
+            }
+        }
+        window_pid(hwnd).is_some_and(|pid| !is_shell(hwnd, process_path(pid).as_deref()))
+    }
+
+    /// The highest app window on screen (windows are listed from the top down).
+    pub fn top_app_window() -> Option<HWND> {
+        unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let found = unsafe { &mut *(lparam.0 as *mut Option<HWND>) };
+            if is_app_window(hwnd) {
+                *found = Some(hwnd);
+                return BOOL(0); // stop
+            }
+            BOOL(1)
+        }
+        let mut found: Option<HWND> = None;
+        unsafe {
+            let _ = EnumWindows(Some(visit), LPARAM(&mut found as *mut Option<HWND> as isize));
+        }
+        found
+    }
+
+    /// Share of its screen a window covers, and whether it covers all of it.
+    fn screen_share(hwnd: HWND) -> (f64, bool) {
+        unsafe {
+            let mut rect = RECT::default();
+            if GetWindowRect(hwnd, &mut rect).is_err() {
+                return (0.0, false);
+            }
+            let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+                return (0.0, false);
+            }
+            let screen = info.rcMonitor;
+            let width = (rect.right.min(screen.right) - rect.left.max(screen.left)).max(0) as f64;
+            let height = (rect.bottom.min(screen.bottom) - rect.top.max(screen.top)).max(0) as f64;
+            let area = (f64::from(screen.right - screen.left) * f64::from(screen.bottom - screen.top)).max(1.0);
+            let whole = rect.left <= screen.left
+                && rect.top <= screen.top
+                && rect.right >= screen.right
+                && rect.bottom >= screen.bottom;
+            (width * height / area, whole)
+        }
+    }
+
+    /// An app fills a whole screen without a title bar (a film, a game, a slideshow), even
+    /// while the taskbar has the focus.
+    pub fn fullscreen_app_shown() -> bool {
+        let Some(window) = top_app_window() else { return false };
+        let style = unsafe { GetWindowLongPtrW(window, GWL_STYLE) } as u32;
+        screen_share(window).1 && style & WS_CAPTION.0 != WS_CAPTION.0
+    }
+
+    /// Development report (`--probe-screen`): the window in front, the shell's windows, the
+    /// first windows from the top and the one taken as the app on screen.
+    pub fn describe_screen() -> String {
+        use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowTextW};
+        let exe_of = |hwnd: HWND| {
+            window_pid(hwnd)
+                .and_then(process_path)
+                .map(|path| path.rsplit('\\').next().unwrap_or(&path).to_string())
+                .unwrap_or_else(|| "?".into())
+        };
+        let title_of = |hwnd: HWND| {
+            let mut buffer = [0u16; 60];
+            let len = unsafe { GetWindowTextW(hwnd, &mut buffer) }.max(0) as usize;
+            String::from_utf16_lossy(&buffer[..len])
+        };
+        let mut out = Vec::new();
+        let front = unsafe { GetForegroundWindow() };
+        if !front.0.is_null() {
+            let path = window_pid(front).and_then(process_path);
+            out.push(format!(
+                "in front: {} / {} / shell {}",
+                exe_of(front),
+                class_name(front),
+                is_shell(front, path.as_deref())
+            ));
+        }
+        if let Some(app) = foreground_app() {
+            let exe = app.path.as_deref().and_then(|p| p.rsplit('\\').next()).unwrap_or("?");
+            out.push(format!("counted: {exe} (shell {})", app.shell));
+        }
+        for class in ["Shell_TrayWnd", "Progman"] {
+            let name = wide(class);
+            if let Ok(hwnd) = unsafe { FindWindowW(PCWSTR(name.as_ptr()), PCWSTR::null()) } {
+                let path = window_pid(hwnd).and_then(process_path);
+                out.push(format!("{class}: shell {}", is_shell(hwnd, path.as_deref())));
+            }
+        }
+        // The first visible windows from the top, and which ones count as apps.
+        struct List(Vec<HWND>);
+        unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let list = unsafe { &mut *(lparam.0 as *mut List) };
+            if unsafe { IsWindowVisible(hwnd) }.as_bool() && list.0.len() < 14 {
+                list.0.push(hwnd);
+            }
+            BOOL(1)
+        }
+        let mut list = List(Vec::new());
+        unsafe {
+            let _ = EnumWindows(Some(visit), LPARAM(&mut list as *mut List as isize));
+        }
+        for hwnd in list.0 {
+            let (share, whole) = screen_share(hwnd);
+            out.push(format!(
+                "  {} {:<24} {:<36} {:>3} %{} « {} »",
+                if is_app_window(hwnd) { "APP" } else { "   " },
+                exe_of(hwnd),
+                class_name(hwnd),
+                (share * 100.0).round(),
+                if whole { " whole" } else { "" },
+                title_of(hwnd)
+            ));
+        }
+        out.push(format!("top app: {:?}", top_app_window().map(exe_of)));
+        out.push(format!("full screen app shown: {}", fullscreen_app_shown()));
+        out.join("\n")
     }
 
     fn window_pid(hwnd: HWND) -> Option<u32> {
@@ -457,6 +666,12 @@ mod imp {
 
     pub fn foreground_app() -> Option<ForegroundApp> {
         None
+    }
+    pub fn fullscreen_app_shown() -> bool {
+        false
+    }
+    pub fn describe_screen() -> String {
+        String::new()
     }
     pub fn idle_seconds() -> u64 {
         0

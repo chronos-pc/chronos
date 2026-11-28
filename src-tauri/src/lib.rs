@@ -289,12 +289,14 @@ async fn notice_layout(id: u64, height: f64, app: AppHandle) -> Result<(), Strin
 
 #[tauri::command]
 async fn notice_dismiss(id: u64, app: AppHandle) {
-    notices::dismiss(&app, id);
+    notices::dismiss(&app, id, true);
 }
 
 #[tauri::command]
 async fn notice_action(id: u64, action: String, app: AppHandle) -> Result<(), String> {
-    notices::dismiss(&app, id);
+    // Answers that open the main window keep the focus for it.
+    let opens = matches!(action.split(':').next(), Some("open" | "summary"));
+    notices::dismiss(&app, id, !opens);
     let state = app.state::<AppState>();
     let conn = state.db.lock().map_err(|_| "Base de données indisponible".to_string())?;
     coach::handle_action(&app, &conn, &action)
@@ -481,6 +483,11 @@ pub fn run() {
     }
 
     if cfg!(debug_assertions) {
+        // Development helper: what the tracker and the cards see on screen right now.
+        if args.iter().any(|arg| arg == "--probe-screen") {
+            println!("{}", platform::describe_screen());
+            return;
+        }
         // Development helper: the programs the "Ajouter" sheet will offer.
         if args.iter().any(|arg| arg == "--list-installed") {
             let start = std::time::Instant::now();
@@ -610,6 +617,17 @@ pub fn run() {
                 installed,
             });
             updates::spawn(app.handle().clone());
+            if cfg!(debug_assertions) && std::env::var_os("CHRONOS_DEMO_NOTICES").is_some() {
+                // Development test: two cards in a row, each closing by itself.
+                let app = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(4));
+                    for (n, glyph) in [(1, "target"), (2, "coffee")] {
+                        let card = notices::Notice::new(format!("demo-{n}"), glyph, format!("Carte d'essai {n}"), "Se ferme seule.");
+                        notices::post(&app, card.action("dismiss", "OK").timeout(5));
+                    }
+                });
+            }
 
             // Tray icon: the app keeps tracking while its window is closed.
             let menu = tray_menu(app.handle())?;

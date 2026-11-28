@@ -1,7 +1,7 @@
 {
   "name": "chronos",
   "private": true,
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "Chronos : suivi du temps d'écran, blocage d'applications et de sites, et tâches, pour Windows.",
   "license": "MIT",
   "type": "module",

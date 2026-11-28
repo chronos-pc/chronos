@@ -4,6 +4,13 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Chronos</title>
+    <script>
+      // The notification card's window is transparent around the card (see Notice.svelte).
+      if (location.hash === '#notice') {
+        document.documentElement.style.background = 'transparent';
+        document.documentElement.classList.add('notice-window');
+      }
+    </script>
   </head>
   <body>
     <div id="app"></div>

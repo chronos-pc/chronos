@@ -52,6 +52,8 @@ enum Seen {
     Site { domain: String },
     /// This app's own window is in front: not counted.
     Own,
+    /// The taskbar, the desktop, Alt+Tab… with no big app under it: not counted.
+    Shell,
     /// No window in front for a moment (switching windows): keep things as they are.
     Nothing,
     Idle,
@@ -81,7 +83,7 @@ fn run(conn: Connection, status: Arc<Mutex<LiveStatus>>) {
         let counted = match observe(&conn, own_pid, now) {
             Seen::App { key, path } => Some(resolve_app(&conn, &mut known, &key, path.as_deref())),
             Seen::Site { domain } => Some(resolve_site(&conn, &mut known, &domain)),
-            Seen::Own => Some(None),
+            Seen::Own | Seen::Shell => Some(None),
             Seen::Nothing => None,
             Seen::Idle => {
                 stop(&conn, &mut running);
@@ -145,6 +147,9 @@ fn observe(conn: &Connection, own_pid: u32, now: i64) -> Seen {
     let playing = tab.as_ref().is_some_and(|tab| tab.audible) || platform::display_required();
     if idle >= IDLE_AFTER_SECS && !(idle < IDLE_WITH_VIDEO_MAX_SECS && playing) {
         return Seen::Idle;
+    }
+    if front.shell {
+        return Seen::Shell;
     }
     if front.pid == own_pid {
         // Our window hidden in the tray can still hold the focus: the user sees something else.

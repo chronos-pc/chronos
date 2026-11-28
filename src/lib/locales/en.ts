@@ -123,6 +123,7 @@ export const EN: Record<string, string> = {
   '{n} jour': '{n} day',
   '{n} jours': '{n} days',
   "Rien d'enregistré cette semaine.": 'Nothing recorded this week.',
+  "Rien d'enregistré pour l'instant.": 'Nothing recorded yet.',
 
   // ---- Focus
   'Lancer une session Focus': 'Start a Focus session',

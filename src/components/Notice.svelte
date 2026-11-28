@@ -86,6 +86,7 @@
 
   onMount(() => {
     document.documentElement.classList.add('notice-window');
+    document.documentElement.style.background = 'transparent';
     let stop: (() => void) | undefined;
     if (isTauri) {
       void invoke<Notice | null>('get_notice').then(show);
