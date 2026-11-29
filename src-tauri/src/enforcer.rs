@@ -26,6 +26,10 @@ pub struct AppBlocked {
     pub icon: Option<String>,
     pub reason: String,
     pub until: Option<i64>,
+    /// Minutes to wait before "Débloquer" takes effect.
+    pub wait_min: i64,
+    /// An unblock asked, starting then (unix seconds).
+    pub unlock_at: Option<i64>,
 }
 
 pub fn spawn(conn: Connection, app: AppHandle) -> std::io::Result<()> {
@@ -41,6 +45,10 @@ fn run(conn: Connection, app: AppHandle) {
     let mut closing: HashMap<u32, Instant> = HashMap::new();
     let mut noticed: HashMap<i64, Instant> = HashMap::new();
     loop {
+        // Rules switched off with a wait: off for real once it is over.
+        if let Err(error) = blocking::settle(&conn, Local::now().timestamp()) {
+            log::warn!("cannot finish the switch-offs: {error}");
+        }
         if let Err(error) = enforce(&conn, &app, own_pid, &mut closing, &mut noticed) {
             log::warn!("cannot apply the blocks: {error}");
         }
@@ -131,6 +139,8 @@ fn notify(
             .map(|png| stats::data_url(&png)),
         reason: pause.reason.clone(),
         until: pause.until,
+        wait_min: pause.wait_min,
+        unlock_at: pause.unlock_at,
     };
     crate::show_main_window(app);
     if let Err(error) = app.emit("app-blocked", notice) {

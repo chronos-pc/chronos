@@ -1,4 +1,6 @@
 import { dateLocale, locale, t } from './i18n.svelte';
+import { clock } from './clock.svelte';
+import { levelOf } from './levels';
 import type { BlockRule, Delta, Period } from './types';
 
 /** 252 → "4 h 12" ("4h 12" in English), 48 → "48 min", 120 → "2 h", 0.4 → "< 1 min". */
@@ -102,24 +104,40 @@ export function formatDays(days: number): string {
 }
 
 /** What a rule does, in a few words. */
-export function describeRule(rule: Pick<BlockRule, 'mode' | 'startMin' | 'endMin' | 'days' | 'quotaMin'>): string {
-  switch (rule.mode) {
-    case 'always':
-      return t('Toute la journée');
-    case 'schedule':
-      return rule.startMin === rule.endMin
-        ? `${t('Toute la journée')} · ${formatDays(rule.days)}`
-        : `${formatTimeOfDay(rule.startMin)} → ${formatTimeOfDay(rule.endMin)} · ${formatDays(rule.days)}`;
-    case 'quota':
-      return `${t('{time} par jour', { time: formatMinutes(rule.quotaMin) })} · ${formatDays(rule.days)}`;
-    case 'remind':
-      return `${t('Rappel toutes les {time}', { time: formatMinutes(rule.quotaMin) })} · ${formatDays(rule.days)}`;
-  }
+export function describeRule(
+  rule: Pick<BlockRule, 'mode' | 'startMin' | 'endMin' | 'days' | 'quotaMin'> & { unlockWaitMin?: number },
+): string {
+  const when = (() => {
+    switch (rule.mode) {
+      case 'always':
+        return t('Toute la journée');
+      case 'schedule':
+        return rule.startMin === rule.endMin
+          ? `${t('Toute la journée')} · ${formatDays(rule.days)}`
+          : `${formatTimeOfDay(rule.startMin)} → ${formatTimeOfDay(rule.endMin)} · ${formatDays(rule.days)}`;
+      case 'quota':
+        return `${t('{time} par jour', { time: formatMinutes(rule.quotaMin) })} · ${formatDays(rule.days)}`;
+      case 'remind':
+        return `${t('Rappel toutes les {time}', { time: formatMinutes(rule.quotaMin) })} · ${formatDays(rule.days)}`;
+    }
+  })();
+  return rule.unlockWaitMin ? `${when} · ${t('niveau {n}', { n: levelOf(rule.unlockWaitMin) })}` : when;
+}
+
+/** 42 → "0:42", 605 → "10:05". */
+export function formatCountdown(seconds: number): string {
+  const total = Math.max(0, Math.ceil(seconds));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
 /** Where a rule stands right now, or an empty string. */
 export function ruleStatus(rule: BlockRule): string {
   if (rule.snoozedUntil) return t("Débloqué jusqu'à {time}", { time: formatClockTime(rule.snoozedUntil) });
+  if (rule.unlockAt) return t('Déblocage dans {time}', { time: formatCountdown(rule.unlockAt - clock.now) });
+  if (rule.disableAt) return t('Se désactive dans {time}', { time: formatCountdown(rule.disableAt - clock.now) });
+  if (rule.waitLowerAt) {
+    return t('Niveau {n} dans {time}', { n: levelOf(rule.waitLowerTo ?? 0), time: formatCountdown(rule.waitLowerAt - clock.now) });
+  }
   if (rule.active && rule.reason) return rule.reason;
   if (!rule.enabled) return t('Désactivé');
   if (rule.mode === 'quota') {

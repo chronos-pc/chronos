@@ -22,27 +22,72 @@ if (domain) {
   document.title = message('pausedTab', domain);
 }
 
-ext.runtime
-  .sendMessage({ type: 'pause', domain })
-  .then((pause) => {
-    reason.textContent = pause ? pause.reason : message('paused');
-  })
-  .catch(() => {});
+/** The pause as the app describes it: { reason, wait (minutes), unlockAt (unix seconds) }. */
+let pause = null;
+/** "Débloquer" was clicked: waiting for the app's answer. */
+let asked = false;
+
+/** 42 → "0:42". */
+function clockOf(seconds) {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+/** The unblock button: right away, after a wait, counting down (grey), then done (blue). */
+function render() {
+  if (!pause) return; // the site is free again: the extension gives the page back
+  reason.textContent = pause.reason;
+  const wait = pause.wait ?? 0;
+  if (pause.unlockAt) {
+    const left = Math.max(0, Math.ceil(pause.unlockAt - Date.now() / 1000));
+    unlock.disabled = true;
+    unlock.classList.toggle('waiting', left > 0);
+    unlock.classList.toggle('ready', left === 0);
+    unlock.textContent = left > 0 ? message('unlockIn', clockOf(left)) : message('unlocked');
+  } else if (asked) {
+    unlock.textContent = message('unlocking');
+  } else {
+    unlock.disabled = false;
+    unlock.classList.remove('waiting', 'ready');
+    unlock.textContent = wait > 0 ? message('unlockAfter', wait) : message('unlock');
+  }
+}
+
+/** Asks the extension for the pause again (the app updates it: a wait started, a block lifted). */
+function refresh() {
+  ext.runtime
+    .sendMessage({ type: 'pause', domain })
+    .then((next) => {
+      if (next) {
+        pause = next;
+        if (next.unlockAt) asked = false;
+      } else if (!pause) {
+        reason.textContent = message('paused');
+      }
+      render();
+    })
+    .catch(() => {});
+}
+refresh();
+setInterval(refresh, 1000);
 
 unlock.addEventListener('click', () => {
+  asked = true;
   unlock.textContent = message('unlocking');
   status.textContent = '';
   ext.runtime
     .sendMessage({ type: 'snooze', domain, minutes: 5 })
     .then((sent) => {
       if (!sent) {
-        unlock.textContent = message('unlock');
+        asked = false;
+        render();
         status.textContent = message('appSilent');
       }
-      // Otherwise the extension brings the page back as soon as the app confirms.
+      // Otherwise the app answers with the wait (or lifts the pause at once): the extension
+      // brings the page back as soon as the pause is gone.
     })
     .catch(() => {
-      unlock.textContent = message('unlock');
+      asked = false;
+      render();
       status.textContent = message('appSilent');
     });
 });

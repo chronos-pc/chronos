@@ -170,7 +170,7 @@
     overflow: hidden;
     padding: 14px 14px 14px 16px;
     border-radius: 20px;
-    background: color-mix(in srgb, var(--bg) 70%, #2a2a2e);
+    background: color-mix(in srgb, var(--bg) 70%, var(--notice-mix));
     box-shadow:
       inset 0 0 0 0.5px rgb(255 255 255 / 0.14),
       0 10px 28px rgb(0 0 0 / 0.45),
@@ -266,7 +266,7 @@
     border-radius: 999px;
     font-size: 13px;
     font-weight: 600;
-    background: rgb(255 255 255 / 0.1);
+    background: var(--fill-2);
     transition: transform 0.3s var(--spring);
   }
   .actions button:active {

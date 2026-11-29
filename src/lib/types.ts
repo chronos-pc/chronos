@@ -84,6 +84,15 @@ export interface BlockRule {
   until: number | null;
   /** Lifted by the user until then (unix seconds). */
   snoozedUntil: number | null;
+  /** Minutes to wait before an unblock or a switch-off takes effect (0, 1, 5 or 10). */
+  unlockWaitMin: number;
+  /** An unblock asked, starting then (unix seconds). */
+  unlockAt: number | null;
+  /** A switch-off asked, happening then (unix seconds). */
+  disableAt: number | null;
+  /** A lower level asked: the wait it brings, and when (unix seconds). */
+  waitLowerTo: number | null;
+  waitLowerAt: number | null;
 }
 
 export interface BlockingOverview {
@@ -121,6 +130,8 @@ export interface RuleInput {
   endMin: number;
   days: number;
   quotaMin: number;
+  /** Minutes to wait before lifting it: 0, 1, 5 or 10. */
+  unlockWaitMin: number;
 }
 
 /** A task of the "Tâches" page (see src-tauri/src/tasks.rs). */
@@ -141,6 +152,16 @@ export interface AppBlocked {
   icon: string | null;
   reason: string;
   until: number | null;
+  /** Minutes to wait before "Débloquer" takes effect. */
+  waitMin: number;
+  /** An unblock asked, starting then (unix seconds). */
+  unlockAt: number | null;
+}
+
+/** When an unblock starts and ends (unix seconds). */
+export interface Unlock {
+  from: number;
+  until: number;
 }
 
 /** Comparison with the previous period, as shown under the total. */
@@ -212,7 +233,7 @@ export interface UpdateInfo {
 
 /** A browser's extension, for Réglages → Navigateurs (see src-tauri/src/bridge.rs). */
 export interface BrowserLink {
-  id: 'firefox' | 'chrome' | 'edge' | 'brave';
+  id: 'firefox' | 'chrome' | 'edge' | 'brave' | 'opera';
   name: string;
   /** Last news from its extension (unix seconds). */
   lastSeen: number | null;

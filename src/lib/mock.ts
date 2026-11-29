@@ -17,9 +17,11 @@ import type {
   Timeline,
   TimeUnit,
   TopApp,
+  Unlock,
   Usage,
   WeekSummary,
 } from './types';
+import { loweringWait, waitBelow } from './levels';
 import { stepNumber, stepStart } from './timeline';
 
 /* ---------- Blocking (preview: a simplified copy of src-tauri/src/blocking.rs) ---------- */
@@ -61,15 +63,19 @@ const CANDIDATES: BlockCandidate[] = [
 ];
 let nextAppId = 300;
 
-type StoredRule = Pick<BlockRule, 'id' | 'appId' | 'mode' | 'startMin' | 'endMin' | 'days' | 'quotaMin' | 'enabled'> & {
+type StoredRule = Pick<BlockRule, 'id' | 'appId' | 'mode' | 'startMin' | 'endMin' | 'days' | 'quotaMin' | 'enabled' | 'unlockWaitMin'> & {
   snoozeUntil: number;
+  snoozeFrom: number;
+  disableAt: number;
+  waitLowerTo: number;
+  waitLowerAt: number;
 };
 
 let rules: StoredRule[] = [
-  { id: 1, appId: 104, mode: 'always', startMin: 0, endMin: 0, days: 127, quotaMin: 0, enabled: true, snoozeUntil: 0 },
-  { id: 2, appId: 102, mode: 'schedule', startMin: 9 * 60, endMin: 18 * 60, days: 31, quotaMin: 0, enabled: true, snoozeUntil: 0 },
-  { id: 3, appId: 103, mode: 'quota', startMin: 0, endMin: 0, days: 127, quotaMin: 30, enabled: true, snoozeUntil: 0 },
-  { id: 4, appId: 105, mode: 'schedule', startMin: 21 * 60, endMin: 7 * 60, days: 127, quotaMin: 0, enabled: false, snoozeUntil: 0 },
+  { id: 1, appId: 104, mode: 'always', startMin: 0, endMin: 0, days: 127, quotaMin: 0, enabled: true, snoozeUntil: 0, snoozeFrom: 0, unlockWaitMin: 1, disableAt: 0, waitLowerTo: 0, waitLowerAt: 0 },
+  { id: 2, appId: 102, mode: 'schedule', startMin: 9 * 60, endMin: 18 * 60, days: 31, quotaMin: 0, enabled: true, snoozeUntil: 0, snoozeFrom: 0, unlockWaitMin: 0, disableAt: 0, waitLowerTo: 0, waitLowerAt: 0 },
+  { id: 3, appId: 103, mode: 'quota', startMin: 0, endMin: 0, days: 127, quotaMin: 30, enabled: true, snoozeUntil: 0, snoozeFrom: 0, unlockWaitMin: 0, disableAt: 0, waitLowerTo: 0, waitLowerAt: 0 },
+  { id: 4, appId: 105, mode: 'schedule', startMin: 21 * 60, endMin: 7 * 60, days: 127, quotaMin: 0, enabled: false, snoozeUntil: 0, snoozeFrom: 0, unlockWaitMin: 0, disableAt: 0, waitLowerTo: 0, waitLowerAt: 0 },
 ];
 let nextId = 5;
 let focusUntil = 0;
@@ -82,19 +88,32 @@ function clockOf(minute: number): string {
   return m % 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` : `${Math.floor(m / 60)} h`;
 }
 
+/** Switched on, and not switched off by a wait that is over (like blocking.rs). */
+function isOn(rule: StoredRule, at = nowSec()): boolean {
+  return rule.enabled && !(rule.disableAt > 0 && rule.disableAt <= at);
+}
+
+/** The rule's wait right now: a lower level asked may be in force already. */
+function waitOf(rule: StoredRule, at = nowSec()): number {
+  return rule.waitLowerAt > 0 && rule.waitLowerAt <= at ? rule.waitLowerTo : rule.unlockWaitMin;
+}
+
 function view(rule: StoredRule): BlockRule {
   const target = CANDIDATES.find((c) => c.id === rule.appId)!;
   const now = new Date();
   const minute = now.getHours() * 60 + now.getMinutes();
   const todayBit = 1 << ((now.getDay() + 6) % 7);
+  const at = nowSec();
+  const on = isOn(rule, at);
+  const snoozed = rule.snoozeFrom <= at && at < rule.snoozeUntil;
   let reason: string | null = null;
-  if (rule.snoozeUntil > nowSec()) reason = null;
+  if (snoozed) reason = null;
   else if (focusUntil > nowSec()) reason = `Mode Focus jusqu'à ${clockOf(Math.round((focusUntil - nowSec()) / 60) + minute)}`;
   else if (rule.mode === 'remind') reason = null;
-  else if (rule.enabled && rule.mode === 'always') reason = 'En pause toute la journée';
-  else if (rule.enabled && rule.mode === 'quota' && (USED_TODAY[rule.appId] ?? 0) >= rule.quotaMin)
+  else if (on && rule.mode === 'always') reason = 'En pause toute la journée';
+  else if (on && rule.mode === 'quota' && (USED_TODAY[rule.appId] ?? 0) >= rule.quotaMin)
     reason = `Quota de ${rule.quotaMin} min atteint pour aujourd'hui`;
-  else if (rule.enabled && rule.mode === 'schedule' && rule.days & todayBit) {
+  else if (on && rule.mode === 'schedule' && rule.days & todayBit) {
     const inside =
       rule.startMin < rule.endMin
         ? minute >= rule.startMin && minute < rule.endMin
@@ -111,9 +130,18 @@ function view(rule: StoredRule): BlockRule {
     active: reason !== null,
     reason,
     until: null,
-    snoozedUntil: rule.snoozeUntil > nowSec() ? rule.snoozeUntil : null,
+    enabled: on,
+    snoozedUntil: snoozed ? rule.snoozeUntil : null,
+    unlockAt: rule.snoozeFrom > at && rule.snoozeUntil > at ? rule.snoozeFrom : null,
+    disableAt: on && rule.disableAt > at ? rule.disableAt : null,
+    unlockWaitMin: waitOf(rule, at),
+    waitLowerTo: rule.waitLowerAt > at ? rule.waitLowerTo : null,
+    waitLowerAt: rule.waitLowerAt > at ? rule.waitLowerAt : null,
   };
 }
+
+const LOCKED_EDIT = "Ce blocage demande d'attendre : désactive-le d'abord, puis modifie-le.";
+const LOCKED_DELETE = "Ce blocage demande d'attendre : désactive-le d'abord, puis supprime-le.";
 
 export const preview = {
   overview(): BlockingOverview {
@@ -151,24 +179,72 @@ export const preview = {
       appId = program.id;
     }
     const existing = rules.find((r) => r.appId === appId);
-    const fields = { mode: input.mode, startMin: input.startMin, endMin: input.endMin, days: input.days, quotaMin: input.quotaMin };
+    const fields = {
+      mode: input.mode,
+      startMin: input.startMin,
+      endMin: input.endMin,
+      days: input.days,
+      quotaMin: input.quotaMin,
+      unlockWaitMin: input.unlockWaitMin ?? 0,
+    };
     if (existing) {
-      Object.assign(existing, fields, { enabled: true, snoozeUntil: 0 });
+      // Like blocking::save: a rule with a wait, while on, can only change level.
+      const at = nowSec();
+      const current = waitOf(existing, at);
+      if (isOn(existing, at) && current > 0) {
+        const same =
+          existing.mode === fields.mode &&
+          existing.startMin === fields.startMin &&
+          existing.endMin === fields.endMin &&
+          existing.days === fields.days &&
+          existing.quotaMin === fields.quotaMin;
+        if (!same) throw LOCKED_EDIT;
+        if (fields.unlockWaitMin === current) {
+          existing.waitLowerAt = 0;
+          return existing.id;
+        }
+        if (fields.unlockWaitMin < current) {
+          if (waitBelow(current) !== fields.unlockWaitMin) throw "Tu ne peux baisser le niveau que d'un cran à la fois.";
+          if (!(existing.waitLowerAt > at && existing.waitLowerTo === fields.unlockWaitMin)) {
+            existing.waitLowerTo = fields.unlockWaitMin;
+            existing.waitLowerAt = at + loweringWait(current) * 60;
+          }
+          return existing.id;
+        }
+      }
+      Object.assign(existing, fields, { enabled: true, snoozeUntil: 0, snoozeFrom: 0, disableAt: 0, waitLowerTo: 0, waitLowerAt: 0 });
       return existing.id;
     }
-    rules.push({ id: nextId, appId: appId!, ...fields, enabled: true, snoozeUntil: 0 });
+    rules.push({ id: nextId, appId: appId!, ...fields, enabled: true, snoozeUntil: 0, snoozeFrom: 0, disableAt: 0, waitLowerTo: 0, waitLowerAt: 0 });
     return nextId++;
   },
   remove(id: number): void {
+    const rule = rules.find((r) => r.id === id);
+    if (rule && isOn(rule) && waitOf(rule) > 0) throw LOCKED_DELETE;
     rules = rules.filter((r) => r.id !== id);
   },
-  setEnabled(id: number, enabled: boolean): void {
+  /** Like blocking::switch: switching off waits, switching on (or cancelling) does not. */
+  setEnabled(id: number, enabled: boolean): number | null {
     const rule = rules.find((r) => r.id === id);
-    if (rule) Object.assign(rule, { enabled, snoozeUntil: 0 });
+    if (!rule) return null;
+    const at = nowSec();
+    if (enabled || waitOf(rule, at) === 0 || !isOn(rule, at)) {
+      Object.assign(rule, { enabled, snoozeUntil: 0, snoozeFrom: 0, disableAt: 0, waitLowerTo: 0, waitLowerAt: 0 });
+      return null;
+    }
+    if (rule.disableAt > at) return rule.disableAt;
+    rule.disableAt = at + waitOf(rule, at) * 60;
+    return rule.disableAt;
   },
-  snooze(id: number, minutes: number): void {
+  /** Like blocking::ask_unlock: after the rule's wait, for `minutes`. */
+  snooze(id: number, minutes: number): Unlock {
     const rule = rules.find((r) => r.id === id);
-    if (rule) rule.snoozeUntil = nowSec() + minutes * 60;
+    const at = nowSec();
+    if (!rule) return { from: at, until: at };
+    if (rule.snoozeUntil > at) return { from: rule.snoozeFrom, until: rule.snoozeUntil };
+    rule.snoozeFrom = at + waitOf(rule, at) * 60;
+    rule.snoozeUntil = rule.snoozeFrom + minutes * 60;
+    return { from: rule.snoozeFrom, until: rule.snoozeUntil };
   },
   startFocus(minutes: number, taskId: number | null): number {
     focusUntil = nowSec() + minutes * 60;

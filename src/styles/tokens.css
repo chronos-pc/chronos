@@ -26,6 +26,8 @@
   --track: rgba(255, 255, 255, 0.07);
   --line: rgba(255, 255, 255, 0.08);
   --scrim: rgba(0, 0, 0, 0.35);
+  /* Mixed with the background for the notification card. */
+  --notice-mix: #2a2a2e;
 
   /* Text */
   --fg: #f5f5f7;

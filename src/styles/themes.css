@@ -8,6 +8,8 @@
  * --tile-*: deep tint behind app icons.               --heat-*: heatmap levels 1 to 4.
  * --blue: accent (main buttons, selection), --on-accent: text on it.
  * --green: "on" and "all good" (switches, Focus running), --knob-on: knob of a switch on.
+ * Épure (light) and Épure sombre also redefine the surfaces and text of tokens.css:
+ * flat cards instead of glass.
  */
 
 :root,
@@ -175,4 +177,128 @@
   --logo-2: #ffffff;
   --logo-3: #9be07a;
   --logo-4: #2fb8a0;
+}
+
+/* Épure: 60-30-10. 60 = a white background, 30 = cards in a shade of it (#f0f0f2), 10 =
+   one orange, kept for what the user acts on (main buttons, selection, switches). The
+   charts stay muted so that, eyes half closed, only the orange stands out. */
+[data-theme='epure'] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --halo-1: #f5f5f7;
+  --halo-2: #f7f7f9;
+  --halo-3: #f2f2f5;
+  --cat-work: #a8936a;
+  --cat-social: #b07a8e;
+  --cat-video: #7b84b8;
+  --cat-other: #8fa39a;
+  --tile-work: #f3eee4;
+  --tile-social: #f4ebef;
+  --tile-video: #ecedf7;
+  --tile-other: #edf2ef;
+  --heat-1: #e9e9ed;
+  --heat-2: #d2d2d8;
+  --heat-3: #aeaeb6;
+  --heat-4: #75757e;
+  --blue: #ff5a1f;
+  --blue-soft: rgba(255, 90, 31, 0.12);
+  --blue-glow: rgba(255, 90, 31, 0.35);
+  --on-accent: #ffffff;
+  --green: #ff5a1f;
+  --green-soft: rgba(255, 90, 31, 0.1);
+  --green-edge: rgba(255, 90, 31, 0.35);
+  --knob-on: #ffffff;
+  --red: #d93a32;
+  --logo-1: #5a5a62;
+  --logo-2: #ffffff;
+  --logo-3: #ff5a1f;
+  --logo-4: #ff8a5c;
+
+  /* Light surfaces and dark text (the dark ones are in tokens.css). */
+  --glass-top: rgba(240, 240, 242, 0.97);
+  --glass-bottom: rgba(240, 240, 242, 0.97);
+  --glass-rim-strong: rgba(255, 255, 255, 0.95);
+  --glass-rim-faint: rgba(255, 255, 255, 0);
+  --glass-rim-soft: rgba(0, 0, 0, 0.04);
+  --glass-highlight: rgba(255, 255, 255, 0.9);
+  --glass-spot: rgba(255, 255, 255, 0.6);
+  --fill-1: rgba(0, 0, 0, 0.035);
+  --fill-2: rgba(0, 0, 0, 0.065);
+  --fill-3: rgba(0, 0, 0, 0.1);
+  --edge-light: rgba(255, 255, 255, 0.95);
+  --track: rgba(0, 0, 0, 0.07);
+  --line: rgba(0, 0, 0, 0.09);
+  --scrim: rgba(0, 0, 0, 0.2);
+  --fg: #1c1c1e;
+  --fg-2: rgba(60, 60, 67, 0.74);
+  --fg-3: rgba(60, 60, 67, 0.46);
+  --switch-off: rgba(120, 120, 128, 0.24);
+  --knob: #ffffff;
+  --shadow-card: inset 0 1px 0 var(--glass-highlight), 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-thumb: 0 1px 4px rgba(0, 0, 0, 0.16);
+  --shadow-knob: 0 2px 6px rgba(0, 0, 0, 0.2);
+  --shadow-icon: inset 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+  --notice-mix: #e6e6ea;
+}
+
+/* Épure sombre: the same 60-30-10 at night. 60 = an almost black background (#121212, not
+   pure black), 30 = cards a shade lighter (#1f1f21), 10 = the same orange, for actions
+   only. Same muted charts as Épure. */
+[data-theme='epure-sombre'] {
+  color-scheme: dark;
+  --bg: #121212;
+  --halo-1: #19191b;
+  --halo-2: #161618;
+  --halo-3: #1b1b1e;
+  --cat-work: #a8936a;
+  --cat-social: #b07a8e;
+  --cat-video: #7b84b8;
+  --cat-other: #8fa39a;
+  --tile-work: #29251d;
+  --tile-social: #2a2126;
+  --tile-video: #222431;
+  --tile-other: #212725;
+  --heat-1: #232325;
+  --heat-2: #38383c;
+  --heat-3: #5e5e64;
+  --heat-4: #9a9aa2;
+  --blue: #ff5a1f;
+  --blue-soft: rgba(255, 90, 31, 0.16);
+  --blue-glow: rgba(255, 90, 31, 0.45);
+  --on-accent: #ffffff;
+  --green: #ff5a1f;
+  --green-soft: rgba(255, 90, 31, 0.12);
+  --green-edge: rgba(255, 90, 31, 0.4);
+  --knob-on: #ffffff;
+  --red: #ff4d5a;
+  --logo-1: #4a4a50;
+  --logo-2: #ffffff;
+  --logo-3: #ff5a1f;
+  --logo-4: #ff8a5c;
+
+  /* Flat cards instead of glass (the glass is in tokens.css). */
+  --glass-top: rgba(31, 31, 33, 0.97);
+  --glass-bottom: rgba(31, 31, 33, 0.97);
+  --glass-rim-strong: rgba(255, 255, 255, 0.07);
+  --glass-rim-faint: rgba(255, 255, 255, 0);
+  --glass-rim-soft: rgba(255, 255, 255, 0.04);
+  --glass-highlight: rgba(255, 255, 255, 0.04);
+  --glass-spot: rgba(255, 255, 255, 0.03);
+  --fill-1: rgba(255, 255, 255, 0.04);
+  --fill-2: rgba(255, 255, 255, 0.08);
+  --fill-3: rgba(255, 255, 255, 0.13);
+  --edge-light: rgba(255, 255, 255, 0.1);
+  --track: rgba(255, 255, 255, 0.08);
+  --line: rgba(255, 255, 255, 0.08);
+  --scrim: rgba(0, 0, 0, 0.5);
+  --fg: #f2f2f4;
+  --fg-2: rgba(235, 235, 245, 0.66);
+  --fg-3: rgba(235, 235, 245, 0.4);
+  --switch-off: rgba(120, 120, 128, 0.36);
+  --knob: #ffffff;
+  --shadow-card: inset 0 1px 0 var(--glass-highlight), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-thumb: 0 1px 4px rgba(0, 0, 0, 0.45);
+  --shadow-knob: 0 2px 6px rgba(0, 0, 0, 0.45);
+  --shadow-icon: inset 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+  --notice-mix: #2a2a2e;
 }

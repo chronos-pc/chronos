@@ -35,7 +35,8 @@ pub(crate) const BROWSER_ARGS: &str =
     "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required";
 /// Setting: start with Windows was switched on once. Windows names the entry after the
 /// app, so the name Chronos needed its own (the key used before was "autostart_initialized").
-const AUTOSTART_SET: &str = "autostart_initialized_chronos";
+/// Setting: "0" when the user switched off "Lancer avec Windows" (on otherwise).
+const AUTOSTART_WANTED: &str = "autostart_wanted";
 
 /// Before the name Chronos (0.4), Windows started the app as "Temps Ecran": that entry
 /// points to the old program, removed with it.
@@ -121,33 +122,26 @@ fn save_block_rule(rule: blocking::RuleInput, state: State<'_, AppState>) -> Res
 #[tauri::command]
 fn delete_block_rule(id: i64, state: State<'_, AppState>) -> Result<(), String> {
     let conn = database(&state)?;
-    match db::delete_rule(&conn, id) {
-        Ok(true) => Ok(()),
-        Ok(false) => Err("Blocage introuvable".into()),
-        Err(error) => Err(error.to_string()),
-    }
+    blocking::delete(&conn, id, tracker::unix_now())
 }
 
 #[tauri::command]
-fn set_block_rule_enabled(id: i64, enabled: bool, state: State<'_, AppState>) -> Result<(), String> {
+/// Returns when a switch-off that waits will happen (unix seconds).
+fn set_block_rule_enabled(id: i64, enabled: bool, state: State<'_, AppState>) -> Result<Option<i64>, String> {
     let conn = database(&state)?;
-    match db::set_rule_enabled(&conn, id, enabled) {
-        Ok(true) => Ok(()),
-        Ok(false) => Err("Blocage introuvable".into()),
-        Err(error) => Err(error.to_string()),
-    }
+    blocking::switch(&conn, id, enabled, tracker::unix_now())
 }
 
-/// "Débloquer N min": lifts one block for a while.
+/// "Débloquer N min": lifts one block for a while, once the rule's wait is over.
 #[tauri::command]
-fn snooze_block_rule(id: i64, minutes: i64, state: State<'_, AppState>) -> Result<(), String> {
+fn snooze_block_rule(id: i64, minutes: i64, state: State<'_, AppState>) -> Result<blocking::Unlock, String> {
     let conn = database(&state)?;
-    let until = tracker::unix_now() + minutes.clamp(1, blocking::MAX_SNOOZE_MIN) * 60;
-    match db::snooze_rule(&conn, id, until) {
-        Ok(true) => Ok(()),
-        Ok(false) => Err("Blocage introuvable".into()),
-        Err(error) => Err(error.to_string()),
-    }
+    let rule = db::rules(&conn)
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .find(|rule| rule.id == id)
+        .ok_or("Blocage introuvable")?;
+    blocking::ask_unlock(&conn, &rule, minutes, tracker::unix_now()).map_err(|error| error.to_string())
 }
 
 /// Starts a Focus session, on a task or not; returns when it ends (unix seconds).
@@ -366,13 +360,31 @@ fn get_autostart(app: AppHandle) -> bool {
 }
 
 #[tauri::command]
-fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
+fn set_autostart(app: AppHandle, enabled: bool, state: State<'_, AppState>) -> Result<(), String> {
     if cfg!(debug_assertions) {
         return Err("Disponible dans la version installée".into());
     }
     let manager = app.autolaunch();
     let result = if enabled { manager.enable() } else { manager.disable() };
-    result.map_err(|error| error.to_string())
+    result.map_err(|error| error.to_string())?;
+    let conn = database(&state)?;
+    db::set_setting(&conn, AUTOSTART_WANTED, if enabled { "1" } else { "0" }).map_err(|error| error.to_string())
+}
+
+/// Windows' start-up entry of the app (whatever Task Manager says about it).
+fn has_startup_entry(name: &str) -> bool {
+    #[cfg(windows)]
+    {
+        windows_registry::CURRENT_USER
+            .open(r"Software\Microsoft\Windows\CurrentVersion\Run")
+            .and_then(|key| key.get_string(name))
+            .is_ok()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = name;
+        true
+    }
 }
 
 /// Website logos downloaded from the websites themselves (on unless switched off).
@@ -590,12 +602,14 @@ pub fn run() {
             i18n::load(&conn);
 
             if !cfg!(debug_assertions) {
-                // The installed app starts with Windows by default (the user can turn it off).
-                if db::setting(&conn, AUTOSTART_SET)?.is_none() {
+                // The installed app starts with Windows unless the user turned it off.
+                // Installing a version by hand removes the entry (Tauri's installer keeps it
+                // only for updates made from the app): put it back.
+                let wanted = db::setting(&conn, AUTOSTART_WANTED)?.is_none_or(|value| value != "0");
+                if wanted && !has_startup_entry(&app.package_info().name) {
                     if let Err(error) = app.autolaunch().enable() {
                         log::warn!("cannot enable start with Windows: {error}");
                     }
-                    db::set_setting(&conn, AUTOSTART_SET, "1")?;
                 }
                 forget_old_autostart();
                 // Lets the Firefox extension find the bridge (development builds leave it alone).

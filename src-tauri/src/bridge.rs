@@ -1,4 +1,5 @@
-//! Bridge with the browser extension (native messaging), in Firefox, Chrome, Edge and Brave.
+//! Bridge with the browser extension (native messaging), in Firefox, Chrome, Edge, Brave and
+//! Opera (Opera GX included).
 //!
 //! Firefox starts this same executable as `chronos.exe <manifest> <extension id>`, Chrome
 //! and its cousins as `chronos.exe chrome-extension://<id>/` (through cmd.exe); both
@@ -28,14 +29,16 @@ use std::time::Duration;
 pub const HOST_NAME: &str = "com.tempsecran.bridge";
 /// Only this extension may start the bridge (Firefox)…
 pub const EXTENSION_ID: &str = "temps-ecran@tempsecran";
-/// …and this one in Chrome, Edge and Brave: fixed by the `key` of
+/// …and this one in Chrome, Edge, Brave and Opera: fixed by the `key` of
 /// extension/chromium/manifest.json.
 pub const CHROMIUM_EXTENSION_ID: &str = "njpkpofbeddjkbfjcgolblkafcllcokg";
-/// Registry keys where Chromium browsers look for native apps.
-const CHROMIUM_HOSTS: [&str; 3] = [
+/// Registry keys where Chromium browsers look for native apps. Opera reads Chrome's (it is
+/// not documented, users report it); its own is written too in case a version reads it.
+const CHROMIUM_HOSTS: [&str; 4] = [
     r"Software\Google\Chrome\NativeMessagingHosts",
     r"Software\Microsoft\Edge\NativeMessagingHosts",
     r"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts",
+    r"Software\Opera Software\NativeMessagingHosts",
 ];
 /// Setting prefix: last message from each browser's extension (unix seconds).
 const SEEN_PREFIX: &str = "bridge_seen:";
@@ -75,10 +78,15 @@ struct LegacyTab {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct SitePause {
     domain: String,
     reason: String,
     until: Option<i64>,
+    /// Minutes the pause page makes the user wait before unblocking.
+    wait: i64,
+    /// An unblock asked, starting then (unix seconds): the page counts down to it.
+    unlock_at: Option<i64>,
 }
 
 enum Signal {
@@ -96,7 +104,7 @@ pub fn is_native_messaging_launch(args: &[String]) -> bool {
         .any(|arg| arg == EXTENSION_ID || arg.starts_with("chrome-extension://"))
 }
 
-/// Which browser started the bridge ("firefox", "chrome", "edge", "brave"): Firefox is
+/// Which browser started the bridge ("firefox", "chrome", "edge", "brave", "opera"): Firefox is
 /// told by its arguments, the others by the program that launched us (Chrome goes
 /// through cmd.exe, hence a few generations up).
 pub fn launching_browser(args: &[String]) -> &'static str {
@@ -158,7 +166,7 @@ pub fn serve(db_path: &Path, browser: &'static str) -> Result<(), Box<dyn Error>
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserLink {
-    /// "firefox", "chrome", "edge", "brave"
+    /// "firefox", "chrome", "edge", "brave", "opera"
     pub id: &'static str,
     pub name: &'static str,
     /// Last news from its extension (unix seconds), if any.
@@ -167,13 +175,52 @@ pub struct BrowserLink {
     pub connected: bool,
 }
 
+/// Browsers that not everyone has, found on this PC: listed in Réglages only if there (or
+/// once their extension has talked to the app).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Installed {
+    pub brave: bool,
+    pub opera: bool,
+    pub opera_gx: bool,
+}
+
+impl Installed {
+    pub fn detect() -> Self {
+        let found = |rest: &str| {
+            ["LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"]
+                .iter()
+                .filter_map(std::env::var_os)
+                .any(|base| Path::new(&base).join(rest).exists())
+        };
+        Self {
+            brave: found(r"BraveSoftware\Brave-Browser\Application\brave.exe"),
+            opera: found(r"Programs\Opera\opera.exe") || found(r"Opera\opera.exe"),
+            opera_gx: found(r"Programs\Opera GX\opera.exe") || found(r"Opera GX\opera.exe"),
+        }
+    }
+}
+
 pub fn browser_links(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<BrowserLink>> {
+    links(conn, Installed::detect())
+}
+
+fn links(conn: &rusqlite::Connection, installed: Installed) -> rusqlite::Result<Vec<BrowserLink>> {
     let now = tracker::unix_now();
+    let opera = match (installed.opera_gx, installed.opera) {
+        (true, true) => "Opera GX / Opera",
+        (true, false) => "Opera GX",
+        _ => "Opera",
+    };
     let mut links = Vec::new();
-    for (id, name) in [("firefox", "Firefox"), ("chrome", "Google Chrome"), ("edge", "Microsoft Edge"), ("brave", "Brave")] {
+    for (id, name, always) in [
+        ("firefox", "Firefox", true),
+        ("chrome", "Google Chrome", true),
+        ("edge", "Microsoft Edge", true),
+        ("brave", "Brave", installed.brave),
+        ("opera", opera, installed.opera || installed.opera_gx),
+    ] {
         let seen = db::int_setting(conn, &format!("{SEEN_PREFIX}{id}"))?;
-        // Brave only once it has been used: few people have it.
-        if id == "brave" && seen == 0 {
+        if !always && seen == 0 {
             continue;
         }
         links.push(BrowserLink {
@@ -201,6 +248,8 @@ fn site_pauses(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<SitePause>> 
                 domain,
                 reason: pause.reason,
                 until: pause.until,
+                wait: pause.wait_min,
+                unlock_at: pause.unlock_at,
             })
         })
         .collect();
@@ -238,9 +287,13 @@ fn relay(
                 db::set_int_setting(conn, &format!("{SEEN_PREFIX}{browser}"), tab.updated)?;
             }
             Incoming::Snooze { domain, minutes } => {
-                if let Some(domain) = categories::clean_domain(&domain) {
-                    let minutes = minutes.clamp(1, blocking::MAX_SNOOZE_MIN);
-                    db::snooze_site(conn, &domain, tracker::unix_now() + minutes * 60)?;
+                // The rule's wait applies: the page keeps the site paused until then.
+                if let Some(rule) = categories::clean_domain(&domain)
+                    .map(|domain| db::rule_for_site(conn, &domain))
+                    .transpose()?
+                    .flatten()
+                {
+                    blocking::ask_unlock(conn, &rule, minutes, tracker::unix_now())?;
                     on_change();
                 }
             }
@@ -274,7 +327,7 @@ fn write_message(output: &mut impl Write, value: &serde_json::Value) -> io::Resu
 }
 
 /// Tells the browsers where the bridge is: a manifest file next to the database, and a
-/// registry key pointing to it (one manifest for Firefox, one for Chrome, Edge and Brave).
+/// registry key pointing to it (one manifest for Firefox, one for the Chromium browsers).
 /// Rewritten at every launch so it follows the app if it moves.
 pub fn register(data_dir: &Path) -> Result<(), Box<dyn Error>> {
     let chromium_path = data_dir.join("chromium-bridge.json");
@@ -346,11 +399,17 @@ mod tests {
         let tab = db::browser_tab(&conn, "firefox").unwrap().unwrap();
         assert_eq!(tab.domain.as_deref(), Some("youtube.com"));
         assert!(!tab.audible);
-        // The settings page sees Firefox connected, Chrome never used.
-        let links = browser_links(&conn).unwrap();
-        assert!(links.iter().any(|link| link.id == "firefox" && link.connected));
-        assert!(links.iter().any(|link| link.id == "chrome" && link.last_seen.is_none()));
-        assert!(!links.iter().any(|link| link.id == "brave"));
+        // The settings page sees Firefox connected, Chrome never used, Brave and Opera
+        // only when installed (Opera GX under its own name) or once used.
+        let none = links(&conn, Installed::default()).unwrap();
+        assert!(none.iter().any(|link| link.id == "firefox" && link.connected));
+        assert!(none.iter().any(|link| link.id == "chrome" && link.last_seen.is_none()));
+        assert!(!none.iter().any(|link| link.id == "brave" || link.id == "opera"));
+        let gx = links(&conn, Installed { brave: true, opera: false, opera_gx: true }).unwrap();
+        assert!(gx.iter().any(|link| link.id == "brave"));
+        assert!(gx.iter().any(|link| link.id == "opera" && link.name == "Opera GX"));
+        relay(&conn, "opera", &mut frame(r#"{"type":"tab","domain":"twitch.tv"}"#).as_slice(), || {}).unwrap();
+        assert!(links(&conn, Installed::default()).unwrap().iter().any(|link| link.id == "opera" && link.connected));
     }
 
     #[test]
@@ -369,6 +428,11 @@ mod tests {
                 quota_min: 0,
                 enabled: true,
                 snooze_until: 0,
+                snooze_from: 0,
+                unlock_wait_min: 0,
+                disable_at: 0,
+                wait_lower_to: 0,
+                wait_lower_at: 0,
             },
         )
         .unwrap();
@@ -378,6 +442,34 @@ mod tests {
         relay(&conn, "edge", &mut stream.as_slice(), || changes += 1).unwrap();
         assert_eq!(changes, 1);
         assert!(site_pauses(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_site_with_a_wait_stays_paused_until_it_is_over() {
+        let conn = db::open(Path::new(":memory:")).unwrap();
+        let site = db::ensure_site(&conn, "tiktok.com", "social").unwrap();
+        let input = blocking::RuleInput {
+            app_id: Some(site),
+            app_key: None,
+            domain: None,
+            mode: blocking::ALWAYS.into(),
+            start_min: 0,
+            end_min: 0,
+            days: 127,
+            quota_min: 0,
+            unlock_wait_min: 1,
+        };
+        blocking::save(&conn, input, &[]).unwrap();
+        let before = tracker::unix_now();
+        let stream = frame(r#"{"type":"snooze","domain":"tiktok.com","minutes":5}"#);
+        relay(&conn, "firefox", &mut stream.as_slice(), || {}).unwrap();
+        let pauses = site_pauses(&conn).unwrap();
+        assert_eq!(pauses.len(), 1);
+        assert_eq!(pauses[0].wait, 1);
+        let start = pauses[0].unlock_at.unwrap();
+        assert!((before + 60..=tracker::unix_now() + 60).contains(&start));
+        let json = serde_json::to_value(&pauses[0]).unwrap();
+        assert_eq!(json["unlockAt"], start);
     }
 
     #[test]

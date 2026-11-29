@@ -3,7 +3,9 @@
  * `data-theme` on <html> (and on the small previews of the settings page).
  */
 
-export type ThemeId = 'aurore' | 'mono' | 'ocean' | 'crepuscule' | 'foret';
+import { setWindowBackground } from './window';
+
+export type ThemeId = 'aurore' | 'mono' | 'ocean' | 'crepuscule' | 'foret' | 'epure' | 'epure-sombre';
 
 export const THEMES: { id: ThemeId; name: string }[] = [
   { id: 'aurore', name: 'Aurore' },
@@ -11,10 +13,15 @@ export const THEMES: { id: ThemeId; name: string }[] = [
   { id: 'ocean', name: 'Océan' },
   { id: 'crepuscule', name: 'Crépuscule' },
   { id: 'foret', name: 'Forêt' },
+  { id: 'epure', name: 'Épure' },
+  { id: 'epure-sombre', name: 'Épure sombre' },
 ];
 
 export const DEFAULT_THEME: ThemeId = 'aurore';
 const STORAGE_KEY = 'theme';
+
+/** The window's own color under the page, when not the dark one of tauri.conf.json. */
+const WINDOW_COLORS: Partial<Record<ThemeId, string>> = { epure: '#ffffff', 'epure-sombre': '#121212' };
 
 function isTheme(value: unknown): value is ThemeId {
   return THEMES.some((theme) => theme.id === value);
@@ -48,4 +55,9 @@ export function applyTheme(id: ThemeId, animate = false): void {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (animate && !reduced && 'startViewTransition' in document) document.startViewTransition(change);
   else change();
+  // The window itself opens dark (tauri.conf.json); the Épure styles want their own color.
+  // Not for the notification cards: their window stays transparent.
+  if (location.hash !== '#notice') {
+    setWindowBackground(WINDOW_COLORS[id] ?? '#07070a').catch(console.error);
+  }
 }

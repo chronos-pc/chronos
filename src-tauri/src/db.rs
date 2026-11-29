@@ -35,8 +35,17 @@ pub struct Rule {
     /// Quota: minutes allowed per day.
     pub quota_min: i64,
     pub enabled: bool,
-    /// The user lifted the block until then (unix seconds).
+    /// The user lifted the block until then (unix seconds)…
     pub snooze_until: i64,
+    /// …starting then: on a rule with a wait, an unblock starts once the wait is over.
+    pub snooze_from: i64,
+    /// Minutes to wait before an unblock or a switch-off takes effect: 0, 1, 5 or 10.
+    pub unlock_wait_min: i64,
+    /// A switch-off asked on a rule with a wait happens then (unix seconds, 0: none).
+    pub disable_at: i64,
+    /// A lower level asked: the wait becomes `wait_lower_to` at `wait_lower_at` (0: none).
+    pub wait_lower_to: i64,
+    pub wait_lower_at: i64,
 }
 
 /// A continuous stretch of use of one app, in unix seconds (`end` excluded).
@@ -58,7 +67,7 @@ pub struct BrowserTab {
     pub updated: i64,
 }
 
-const SCHEMA_VERSION: i64 = 8;
+const SCHEMA_VERSION: i64 = 11;
 
 const SCHEMA_V1: &str = "
     CREATE TABLE IF NOT EXISTS apps (
@@ -194,6 +203,51 @@ const SCHEMA_V7: &str = "
         VALUES ('daily_goal_min:updated', CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER));
     END;";
 
+/// The goal's change time without INSERT OR REPLACE: inside a trigger SQLite applies the
+/// conflict rule of the statement that fired it instead (ABORT for the upsert of
+/// `set_setting`), so from the second change on the goal could not be saved ("UNIQUE
+/// constraint failed: settings.key").
+const SCHEMA_V9: &str = "
+    DROP TRIGGER IF EXISTS goal_added;
+    DROP TRIGGER IF EXISTS goal_changed;
+    CREATE TRIGGER goal_added AFTER INSERT ON settings WHEN NEW.key = 'daily_goal_min'
+    BEGIN
+        UPDATE settings SET value = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
+        WHERE key = 'daily_goal_min:updated';
+        INSERT INTO settings (key, value)
+        SELECT 'daily_goal_min:updated', CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
+        WHERE NOT EXISTS (SELECT 1 FROM settings WHERE key = 'daily_goal_min:updated');
+    END;
+    CREATE TRIGGER goal_changed AFTER UPDATE OF value ON settings
+    WHEN NEW.key = 'daily_goal_min' AND NEW.value <> OLD.value
+    BEGIN
+        UPDATE settings SET value = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
+        WHERE key = 'daily_goal_min:updated';
+        INSERT INTO settings (key, value)
+        SELECT 'daily_goal_min:updated', CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
+        WHERE NOT EXISTS (SELECT 1 FROM settings WHERE key = 'daily_goal_min:updated');
+    END;";
+
+/// A wait before a block can be lifted, chosen per rule (0, 1, 5 or 10 minutes): an
+/// unblock then starts later (`snooze_from`), a switch-off happens later (`disable_at`).
+const SCHEMA_V10: &str = "
+    ALTER TABLE block_rules ADD COLUMN unlock_wait_min INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE block_rules ADD COLUMN snooze_from INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE block_rules ADD COLUMN disable_at INTEGER NOT NULL DEFAULT 0;
+    DROP TRIGGER IF EXISTS rules_changed;
+    CREATE TRIGGER rules_changed
+    AFTER UPDATE OF mode, start_min, end_min, days, quota_min, enabled, unlock_wait_min ON block_rules
+    WHEN NEW.updated = OLD.updated
+    BEGIN
+        UPDATE block_rules SET updated = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
+        WHERE id = NEW.id;
+    END;";
+
+/// A blocking level lowered while the rule is on takes effect later.
+const SCHEMA_V11: &str = "
+    ALTER TABLE block_rules ADD COLUMN wait_lower_to INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE block_rules ADD COLUMN wait_lower_at INTEGER NOT NULL DEFAULT 0;";
+
 /// Activities (see activities.rs): the four built in, work out of the daily goal.
 const SCHEMA_V8: &str = "
     CREATE TABLE IF NOT EXISTS categories (
@@ -246,6 +300,15 @@ fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     }
     if version < 8 {
         tx.execute_batch(SCHEMA_V8)?;
+    }
+    if version < 9 {
+        tx.execute_batch(SCHEMA_V9)?;
+    }
+    if version < 10 {
+        tx.execute_batch(SCHEMA_V10)?;
+    }
+    if version < 11 {
+        tx.execute_batch(SCHEMA_V11)?;
     }
     if version < SCHEMA_VERSION {
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -376,36 +439,55 @@ pub fn ensure_site(conn: &Connection, domain: &str, category: &'static str) -> r
     )
 }
 
+const RULE_COLUMNS: &str =
+    "id, app_id, mode, start_min, end_min, days, quota_min, enabled, snooze_until, snooze_from, unlock_wait_min, disable_at, \
+     wait_lower_to, wait_lower_at";
+
+fn rule_from_row(row: &rusqlite::Row) -> rusqlite::Result<Rule> {
+    Ok(Rule {
+        id: row.get(0)?,
+        app_id: row.get(1)?,
+        mode: row.get(2)?,
+        start_min: row.get(3)?,
+        end_min: row.get(4)?,
+        days: row.get(5)?,
+        quota_min: row.get(6)?,
+        enabled: row.get(7)?,
+        snooze_until: row.get(8)?,
+        snooze_from: row.get(9)?,
+        unlock_wait_min: row.get(10)?,
+        disable_at: row.get(11)?,
+        wait_lower_to: row.get(12)?,
+        wait_lower_at: row.get(13)?,
+    })
+}
+
 pub fn rules(conn: &Connection) -> rusqlite::Result<Vec<Rule>> {
-    let mut statement = conn.prepare_cached(
-        "SELECT id, app_id, mode, start_min, end_min, days, quota_min, enabled, snooze_until
-         FROM block_rules ORDER BY id",
-    )?;
-    let rows = statement.query_map([], |row| {
-        Ok(Rule {
-            id: row.get(0)?,
-            app_id: row.get(1)?,
-            mode: row.get(2)?,
-            start_min: row.get(3)?,
-            end_min: row.get(4)?,
-            days: row.get(5)?,
-            quota_min: row.get(6)?,
-            enabled: row.get(7)?,
-            snooze_until: row.get(8)?,
-        })
-    })?;
+    let mut statement = conn.prepare_cached(&format!("SELECT {RULE_COLUMNS} FROM block_rules ORDER BY id"))?;
+    let rows = statement.query_map([], rule_from_row)?;
     rows.collect()
+}
+
+/// The rule of a website, if it has one.
+pub fn rule_for_site(conn: &Connection, domain: &str) -> rusqlite::Result<Option<Rule>> {
+    conn.query_row(
+        &format!("SELECT {RULE_COLUMNS} FROM block_rules WHERE app_id = (SELECT id FROM apps WHERE path = ?1)"),
+        [format!("site:{domain}")],
+        rule_from_row,
+    )
+    .optional()
 }
 
 /// Creates the rule of an app or website, or replaces its settings. Returns its id.
 pub fn save_rule(conn: &Connection, rule: &Rule) -> rusqlite::Result<i64> {
     conn.execute(
-        "INSERT INTO block_rules (app_id, mode, start_min, end_min, days, quota_min, enabled)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        "INSERT INTO block_rules (app_id, mode, start_min, end_min, days, quota_min, enabled, unlock_wait_min)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
          ON CONFLICT(app_id) DO UPDATE SET
              mode = excluded.mode, start_min = excluded.start_min, end_min = excluded.end_min,
              days = excluded.days, quota_min = excluded.quota_min, enabled = excluded.enabled,
-             snooze_until = 0",
+             unlock_wait_min = excluded.unlock_wait_min,
+             snooze_until = 0, snooze_from = 0, disable_at = 0, wait_lower_at = 0",
         params![
             rule.app_id,
             rule.mode,
@@ -413,7 +495,8 @@ pub fn save_rule(conn: &Connection, rule: &Rule) -> rusqlite::Result<i64> {
             rule.end_min,
             rule.days,
             rule.quota_min,
-            rule.enabled
+            rule.enabled,
+            rule.unlock_wait_min
         ],
     )?;
     conn.query_row(
@@ -427,30 +510,54 @@ pub fn delete_rule(conn: &Connection, id: i64) -> rusqlite::Result<bool> {
     Ok(conn.execute("DELETE FROM block_rules WHERE id = ?1", [id])? > 0)
 }
 
+/// Switches a rule on or off at once (and forgets any unblock or switch-off on its way).
 pub fn set_rule_enabled(conn: &Connection, id: i64, enabled: bool) -> rusqlite::Result<bool> {
     let changed = conn.execute(
-        "UPDATE block_rules SET enabled = ?2, snooze_until = 0 WHERE id = ?1",
+        "UPDATE block_rules SET enabled = ?2, snooze_until = 0, snooze_from = 0, disable_at = 0, wait_lower_at = 0
+         WHERE id = ?1",
         params![id, enabled],
     )?;
     Ok(changed > 0)
 }
 
-pub fn snooze_rule(conn: &Connection, id: i64, until: i64) -> rusqlite::Result<bool> {
+/// Lifts a block from `from` to `until` (unix seconds).
+pub fn snooze_rule(conn: &Connection, id: i64, from: i64, until: i64) -> rusqlite::Result<bool> {
     let changed = conn.execute(
-        "UPDATE block_rules SET snooze_until = ?2 WHERE id = ?1",
-        params![id, until],
+        "UPDATE block_rules SET snooze_from = ?2, snooze_until = ?3 WHERE id = ?1",
+        params![id, from, until],
     )?;
     Ok(changed > 0)
 }
 
-/// Lifts the block of a website for a while (asked from the extension's pause page).
-pub fn snooze_site(conn: &Connection, domain: &str, until: i64) -> rusqlite::Result<bool> {
-    let changed = conn.execute(
-        "UPDATE block_rules SET snooze_until = ?2
-         WHERE app_id = (SELECT id FROM apps WHERE path = ?1)",
-        params![format!("site:{domain}"), until],
-    )?;
-    Ok(changed > 0)
+/// A switch-off that waits: the rule stays on until `at` (unix seconds).
+pub fn set_disable_at(conn: &Connection, id: i64, at: i64) -> rusqlite::Result<bool> {
+    Ok(conn.execute("UPDATE block_rules SET disable_at = ?2 WHERE id = ?1", params![id, at])? > 0)
+}
+
+/// A lower level on its way: the wait becomes `to` at `at` (`at` 0 cancels it).
+pub fn set_wait_lower(conn: &Connection, id: i64, to: i64, at: i64) -> rusqlite::Result<bool> {
+    Ok(conn.execute(
+        "UPDATE block_rules SET wait_lower_to = ?2, wait_lower_at = ?3 WHERE id = ?1",
+        params![id, to, at],
+    )? > 0)
+}
+
+/// Lower levels whose wait is over become real. Returns how many.
+pub fn finish_lowerings(conn: &Connection, now: i64) -> rusqlite::Result<usize> {
+    conn.execute(
+        "UPDATE block_rules SET unlock_wait_min = wait_lower_to, wait_lower_at = 0
+         WHERE wait_lower_at > 0 AND wait_lower_at <= ?1",
+        [now],
+    )
+}
+
+/// Switches off for good the rules whose wait is over. Returns how many.
+pub fn finish_disables(conn: &Connection, now: i64) -> rusqlite::Result<usize> {
+    conn.execute(
+        "UPDATE block_rules SET enabled = 0, disable_at = 0, snooze_from = 0, snooze_until = 0
+         WHERE disable_at > 0 AND disable_at <= ?1",
+        [now],
+    )
 }
 
 const FOCUS_KEY: &str = "focus_until";
@@ -609,6 +716,17 @@ pub fn set_setting(conn: &Connection, key: &str, value: &str) -> rusqlite::Resul
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_goal_can_change_again_and_again() {
+        let conn = open_in_memory().unwrap();
+        for minutes in [240, 270, 540, 540, 120] {
+            set_int_setting(&conn, "daily_goal_min", minutes).unwrap();
+        }
+        assert_eq!(int_setting(&conn, "daily_goal_min").unwrap(), 120);
+        let changed: i64 = setting(&conn, "daily_goal_min:updated").unwrap().unwrap().parse().unwrap();
+        assert!(changed > 1_700_000_000_000, "change time in milliseconds: {changed}");
+    }
+
     fn memory_db() -> Connection {
         let mut conn = Connection::open_in_memory().unwrap();
         migrate(&mut conn).unwrap();
@@ -670,6 +788,11 @@ mod tests {
             quota_min: 0,
             enabled: true,
             snooze_until: 0,
+            snooze_from: 0,
+            unlock_wait_min: 0,
+            disable_at: 0,
+            wait_lower_to: 0,
+            wait_lower_at: 0,
         };
         save_rule(&conn, &rule).unwrap();
 
@@ -718,15 +841,27 @@ mod tests {
             quota_min: 0,
             enabled: true,
             snooze_until: 0,
+            snooze_from: 0,
+            unlock_wait_min: 0,
+            disable_at: 0,
+            wait_lower_to: 0,
+            wait_lower_at: 0,
         };
         let id = save_rule(&conn, &rule).unwrap();
         rule.mode = "quota".into();
         rule.quota_min = 30;
         // Same target: the rule is updated, not duplicated.
         assert_eq!(save_rule(&conn, &rule).unwrap(), id);
-        assert!(snooze_site(&conn, "tiktok.com", 1000).unwrap());
+        let found = rule_for_site(&conn, "tiktok.com").unwrap().unwrap();
+        assert!(snooze_rule(&conn, found.id, 900, 1000).unwrap());
         let saved = &rules(&conn).unwrap()[0];
-        assert_eq!((saved.mode.as_str(), saved.quota_min, saved.snooze_until), ("quota", 30, 1000));
+        assert_eq!((saved.mode.as_str(), saved.quota_min, saved.snooze_from, saved.snooze_until), ("quota", 30, 900, 1000));
+        assert!(rule_for_site(&conn, "youtube.com").unwrap().is_none());
+        assert!(set_disable_at(&conn, id, 50).unwrap());
+        assert_eq!(finish_disables(&conn, 49).unwrap(), 0);
+        assert_eq!(finish_disables(&conn, 50).unwrap(), 1);
+        assert!(!rules(&conn).unwrap()[0].enabled);
+        assert!(set_rule_enabled(&conn, id, true).unwrap());
         assert!(set_rule_enabled(&conn, id, false).unwrap());
         assert!(!rules(&conn).unwrap()[0].enabled);
         assert!(delete_rule(&conn, id).unwrap());

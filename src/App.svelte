@@ -39,6 +39,7 @@
     stopFocus,
   } from './lib/api';
   import { categoryOf, setActivities, type CategoryId } from './lib/categories.svelte';
+  import { levelOf, loweringWait } from './lib/levels';
   import { formatClock, formatClockTime, formatDelta } from './lib/format';
   import { play } from './lib/sound';
   import { startSync } from './lib/sync.svelte';
@@ -53,6 +54,7 @@
     TopApp,
     Task,
     TrackerStatus,
+    Unlock,
   } from './lib/types';
   import type { View } from './lib/views';
 
@@ -135,6 +137,23 @@
     document.addEventListener('visibilitychange', onVisible);
     let unlisten: (() => void) | undefined;
     void onAppBlocked(showPauseNotice).then((stop) => (unlisten = stop));
+    // Browser preview only: \`__pauseDemo()\` in the console shows the sheet of a closed program.
+    if (import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)) {
+      (window as unknown as { __pauseDemo: () => void }).__pauseDemo = () => {
+        const rule = blocking.rules.find((r) => r.unlockWaitMin > 0) ?? blocking.rules[0];
+        if (!rule) return;
+        showPauseNotice({
+          ruleId: rule.id,
+          name: rule.name,
+          category: rule.category,
+          icon: rule.icon,
+          reason: rule.reason ?? '',
+          until: null,
+          waitMin: rule.unlockWaitMin,
+          unlockAt: rule.unlockAt,
+        });
+      };
+    }
     // Sent by the notification cards (see src-tauri/src/coach.rs).
     const stops: (() => void)[] = [];
     void onAppEvent<number>('open-summary', (weeksAgo) => {
@@ -272,10 +291,26 @@
 
   /** Rejects with a sentence for the user: the sheet shows it and stays open. */
   async function saveRuleInput(input: RuleInput) {
+    const before = editingRule;
     await saveRule(input);
     ruleSheetOpen = false;
     play('success');
-    showToast(editingRule ? t('Blocage modifié') : t('Blocage ajouté'), 'check', 'var(--green)');
+    // A rule with a wait, while on: its level goes down later, or a lowering is cancelled.
+    const locked = before !== null && before.enabled && before.unlockWaitMin > 0;
+    if (locked && input.unlockWaitMin < before.unlockWaitMin) {
+      const minutes = before.waitLowerAt
+        ? Math.max(1, Math.ceil((before.waitLowerAt - Date.now() / 1000) / 60))
+        : loweringWait(before.unlockWaitMin);
+      showToast(
+        t('{name} passera au niveau {n} dans {m} min', { name: before.name, n: levelOf(input.unlockWaitMin), m: minutes }),
+        'clock',
+        'var(--fg-2)',
+      );
+    } else if (locked && before.waitLowerAt && input.unlockWaitMin === before.unlockWaitMin) {
+      showToast(t('Baisse de niveau annulée'), 'lock', 'var(--green)');
+    } else {
+      showToast(before ? t('Blocage modifié') : t('Blocage ajouté'), 'check', 'var(--green)');
+    }
     await loadBlocking();
   }
 
@@ -292,15 +327,25 @@
   }
 
   async function toggleRule(rule: BlockRule) {
-    const enabled = !rule.enabled;
+    // A switch-off on its way: the switch cancels it.
+    const enabled = !rule.enabled || rule.disableAt !== null;
     try {
-      await setRuleEnabled(rule.id, enabled);
-      play(enabled ? 'on' : 'off');
-      showToast(
-        enabled ? t('Blocage de {name} activé', { name: rule.name }) : t('Blocage de {name} désactivé', { name: rule.name }),
-        enabled ? 'lock' : 'unlock',
-        enabled ? 'var(--green)' : 'var(--fg-2)',
-      );
+      const at = await setRuleEnabled(rule.id, enabled);
+      if (at !== null) {
+        play('tap');
+        showToast(t('{name} se désactivera dans {n} min', { name: rule.name, n: rule.unlockWaitMin }), 'clock', 'var(--fg-2)');
+      } else {
+        play(enabled ? 'on' : 'off');
+        showToast(
+          rule.disableAt !== null
+            ? t('Désactivation de {name} annulée', { name: rule.name })
+            : enabled
+              ? t('Blocage de {name} activé', { name: rule.name })
+              : t('Blocage de {name} désactivé', { name: rule.name }),
+          enabled ? 'lock' : 'unlock',
+          enabled ? 'var(--green)' : 'var(--fg-2)',
+        );
+      }
     } catch (error) {
       play('off');
       showToast(String(error), 'close', 'var(--fg-2)');
@@ -327,17 +372,34 @@
     play('close');
   }
 
-  async function snoozeFromNotice(notice: AppBlocked) {
-    pauseNotice = null;
+  /** At once the sheet closes; after the rule's wait, the sheet counts down. */
+  async function snoozeFromNotice(notice: AppBlocked): Promise<Unlock | null> {
     try {
-      await snoozeRule(notice.ruleId, 5);
-      play('success');
-      showToast(t('{name} débloqué pour 5 minutes', { name: notice.name }), 'unlock', 'var(--green)');
+      const unlock = await snoozeRule(notice.ruleId, 5);
+      if (unlock.from <= Math.floor(Date.now() / 1000)) {
+        pauseNotice = null;
+        play('success');
+        showToast(t('{name} débloqué pour 5 minutes', { name: notice.name }), 'unlock', 'var(--green)');
+      } else {
+        play('tap');
+      }
+      void loadBlocking();
+      return unlock;
     } catch (error) {
       showToast(String(error), 'close', 'var(--fg-2)');
+      return null;
     }
-    await loadBlocking();
   }
+
+  // An unblock or a switch-off that waited takes effect: show it right away.
+  $effect(() => {
+    const times = blocking.rules
+      .flatMap((rule) => [rule.unlockAt, rule.disableAt, rule.waitLowerAt])
+      .filter((at): at is number => at !== null);
+    if (!times.length) return;
+    const timer = setTimeout(() => void loadBlocking(), Math.max(0, Math.min(...times) * 1000 - Date.now()) + 1200);
+    return () => clearTimeout(timer);
+  });
 
   // ---- Category of an app or website, chosen from the dashboard or the history page
   let editing = $state<TopApp | null>(null);

@@ -9,6 +9,11 @@
       if (location.hash === '#notice') {
         document.documentElement.style.background = 'transparent';
         document.documentElement.classList.add('notice-window');
+      } else {
+        try {
+          var bg = { epure: '#ffffff', 'epure-sombre': '#121212' }[localStorage.getItem('theme')];
+          if (bg) document.documentElement.style.background = bg;
+        } catch {}
       }
     </script>
   </head>

@@ -22,3 +22,10 @@ export async function toggleMaximizeWindow(): Promise<void> {
 export async function closeWindow(): Promise<void> {
   if (isTauri) await (await current()).close();
 }
+
+/** The color behind the page, seen before its first paint and at the edge while resizing. */
+export async function setWindowBackground(color: string): Promise<void> {
+  if (!isTauri) return;
+  const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+  await getCurrentWebviewWindow().setBackgroundColor(color);
+}

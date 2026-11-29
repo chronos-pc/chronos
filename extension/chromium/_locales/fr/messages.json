@@ -41,6 +41,25 @@
   "unlocking": {
     "message": "Déblocage…"
   },
+  "unlockAfter": {
+    "message": "Attendre $MINUTES$ min puis débloquer",
+    "placeholders": {
+      "minutes": {
+        "content": "$1"
+      }
+    }
+  },
+  "unlockIn": {
+    "message": "Déblocage dans $TIME$",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "unlocked": {
+    "message": "Débloqué pour 5 minutes"
+  },
   "closeTab": {
     "message": "Fermer l'onglet"
   },

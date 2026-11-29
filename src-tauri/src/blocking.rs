@@ -7,8 +7,11 @@
 //! - "remind": never pauses; the coach suggests a break every N minutes in a row on it.
 //!
 //! The Focus mode pauses the target of every rule, enabled or not, until it ends.
-//! Blocking stays easy to lift ("facile"): "Débloquer 5 min" snoozes one rule, even
-//! during Focus, and any rule can be switched off.
+//! "Débloquer 5 min" snoozes one rule, even during Focus, and any rule can be switched
+//! off. Each rule can make the user wait first (1, 5 or 10 minutes, or not at all): the
+//! unblock or the switch-off then takes effect once the wait is over, and while such a
+//! rule is on it can be neither edited nor deleted: its level (1 to 4: no wait, 1, 5 or
+//! 10 minutes) can only go up at once, or down one step after 5 minutes (10 from level 4).
 
 use crate::installed::InstalledApp;
 use crate::i18n::{clock, duration, tr};
@@ -27,6 +30,8 @@ pub const REMIND_RANGE: std::ops::RangeInclusive<i64> = 5..=240;
 const MINUTES_PER_DAY: i64 = 24 * 60;
 /// How long "Débloquer" lifts a block, at most.
 pub const MAX_SNOOZE_MIN: i64 = 60;
+/// The waits a rule can ask before it lets go, in minutes.
+pub const UNLOCK_WAITS: [i64; 4] = [0, 1, 5, 10];
 /// Setting: end of the break after a Focus session on a task (unix seconds).
 pub const BREAK_KEY: &str = "break_until";
 /// How long a Focus session can last, at most (8 h).
@@ -42,6 +47,10 @@ pub struct Pause {
     pub reason: String,
     /// When the pause ends (unix seconds), if it does.
     pub until: Option<i64>,
+    /// Minutes to wait before an unblock takes effect.
+    pub wait_min: i64,
+    /// An unblock asked, starting then (unix seconds).
+    pub unlock_at: Option<i64>,
 }
 
 /// What the rules need to know about the present moment.
@@ -56,7 +65,7 @@ pub struct Now {
 /// The pause a rule imposes right now: its reason and end, or `None`.
 pub fn evaluate(rule: &db::Rule, now: &Now) -> Option<(String, Option<i64>)> {
     let ts = now.time.timestamp();
-    if rule.snooze_until > ts {
+    if snoozed(rule, ts) {
         return None;
     }
     if now.focus_until > ts {
@@ -65,7 +74,7 @@ pub fn evaluate(rule: &db::Rule, now: &Now) -> Option<(String, Option<i64>)> {
             Some(now.focus_until),
         ));
     }
-    if !rule.enabled {
+    if !is_on(rule, ts) {
         return None;
     }
     let today = now.time.date_naive();
@@ -109,6 +118,107 @@ pub fn evaluate(rule: &db::Rule, now: &Now) -> Option<(String, Option<i64>)> {
     }
 }
 
+/// Lifted by the user right now.
+fn snoozed(rule: &db::Rule, ts: i64) -> bool {
+    rule.snooze_from <= ts && ts < rule.snooze_until
+}
+
+/// Switched on, and not switched off by a wait that is over.
+pub fn is_on(rule: &db::Rule, ts: i64) -> bool {
+    rule.enabled && !(rule.disable_at > 0 && rule.disable_at <= ts)
+}
+
+/// The rule's wait right now (a lower level asked may be in force already).
+pub fn wait_of(rule: &db::Rule, ts: i64) -> i64 {
+    if rule.wait_lower_at > 0 && rule.wait_lower_at <= ts {
+        rule.wait_lower_to
+    } else {
+        rule.unlock_wait_min
+    }
+}
+
+/// Minutes before a lower level takes effect: 10 from the top one, 5 otherwise.
+pub fn lowering_wait(wait_min: i64) -> i64 {
+    if wait_min >= 10 { 10 } else { 5 }
+}
+
+/// The level just below (`UNLOCK_WAITS`), if any.
+fn level_below(wait_min: i64) -> Option<i64> {
+    let index = UNLOCK_WAITS.iter().position(|wait| *wait == wait_min)?;
+    index.checked_sub(1).map(|below| UNLOCK_WAITS[below])
+}
+
+/// An unblock asked and not started yet: when it starts.
+fn unlock_at(rule: &db::Rule, ts: i64) -> Option<i64> {
+    (rule.snooze_from > ts && rule.snooze_until > ts).then_some(rule.snooze_from)
+}
+
+/// When an unblock starts and ends (unix seconds).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Unlock {
+    pub from: i64,
+    pub until: i64,
+}
+
+/// "Débloquer N min": the block lets go once the rule's wait is over, for `minutes`.
+/// Asking again while an unblock is on its way or running changes nothing (the wait does
+/// not start over).
+pub fn ask_unlock(conn: &Connection, rule: &db::Rule, minutes: i64, now: i64) -> rusqlite::Result<Unlock> {
+    if rule.snooze_until > now {
+        return Ok(Unlock { from: rule.snooze_from, until: rule.snooze_until });
+    }
+    let from = now + wait_of(rule, now) * 60;
+    let unlock = Unlock { from, until: from + minutes.clamp(1, MAX_SNOOZE_MIN) * 60 };
+    db::snooze_rule(conn, rule.id, unlock.from, unlock.until)?;
+    Ok(unlock)
+}
+
+/// Switching on (which also cancels a switch-off on its way) is immediate; switching off
+/// waits like an unblock. Returns when a waiting switch-off happens.
+pub fn switch(conn: &Connection, id: i64, enabled: bool, now: i64) -> Result<Option<i64>, String> {
+    let rule = find_rule(conn, id)?;
+    let wait = wait_of(&rule, now);
+    if enabled || wait == 0 || !is_on(&rule, now) {
+        db::set_rule_enabled(conn, id, enabled).map_err(|e| e.to_string())?;
+        return Ok(None);
+    }
+    if rule.disable_at > now {
+        return Ok(Some(rule.disable_at));
+    }
+    let at = now + wait * 60;
+    db::set_disable_at(conn, id, at).map_err(|e| e.to_string())?;
+    Ok(Some(at))
+}
+
+/// Deletes a rule, unless it makes the user wait and is on.
+pub fn delete(conn: &Connection, id: i64, now: i64) -> Result<(), String> {
+    let rule = find_rule(conn, id)?;
+    if locked(&rule, now) {
+        return Err("Ce blocage demande d'attendre : désactive-le d'abord, puis supprime-le.".into());
+    }
+    db::delete_rule(conn, id).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Switch-offs whose wait is over become real.
+pub fn settle(conn: &Connection, now: i64) -> rusqlite::Result<()> {
+    db::finish_disables(conn, now)?;
+    db::finish_lowerings(conn, now).map(|_| ())
+}
+
+/// A rule with a wait cannot be loosened while it is on.
+fn locked(rule: &db::Rule, now: i64) -> bool {
+    wait_of(rule, now) > 0 && is_on(rule, now)
+}
+
+fn find_rule(conn: &Connection, id: i64) -> Result<db::Rule, String> {
+    db::rules(conn)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|rule| rule.id == id)
+        .ok_or_else(|| "Blocage introuvable".to_string())
+}
+
 /// Every pause in force right now.
 pub fn current_pauses(conn: &Connection, time: DateTime<Local>) -> rusqlite::Result<Vec<Pause>> {
     let rules = db::rules(conn)?;
@@ -128,6 +238,8 @@ pub fn current_pauses(conn: &Connection, time: DateTime<Local>) -> rusqlite::Res
                 app_id: rule.app_id,
                 reason,
                 until,
+                wait_min: wait_of(rule, time.timestamp()),
+                unlock_at: unlock_at(rule, time.timestamp()),
             })
         })
         .collect())
@@ -202,6 +314,15 @@ pub struct RuleView {
     pub days: i64,
     pub quota_min: i64,
     pub enabled: bool,
+    /// Minutes to wait before an unblock or a switch-off takes effect.
+    pub unlock_wait_min: i64,
+    /// An unblock asked, starting then (unix seconds).
+    pub unlock_at: Option<i64>,
+    /// A switch-off asked, happening then (unix seconds).
+    pub disable_at: Option<i64>,
+    /// A lower level asked: the wait it brings, and when.
+    pub wait_lower_to: Option<i64>,
+    pub wait_lower_at: Option<i64>,
     pub used_minutes: f64,
     /// Paused right now.
     pub active: bool,
@@ -259,13 +380,18 @@ pub fn overview(conn: &Connection) -> rusqlite::Result<Overview> {
                 active: pause.is_some(),
                 until: pause.as_ref().and_then(|(_, until)| *until),
                 reason: pause.map(|(reason, _)| reason),
-                snoozed_until: (rule.snooze_until > ts).then_some(rule.snooze_until),
+                snoozed_until: snoozed(&rule, ts).then_some(rule.snooze_until),
+                unlock_at: unlock_at(&rule, ts),
+                disable_at: (is_on(&rule, ts) && rule.disable_at > ts).then_some(rule.disable_at),
+                unlock_wait_min: wait_of(&rule, ts),
+                wait_lower_to: (rule.wait_lower_at > ts).then_some(rule.wait_lower_to),
+                wait_lower_at: (rule.wait_lower_at > ts).then_some(rule.wait_lower_at),
+                enabled: is_on(&rule, ts),
                 mode: rule.mode,
                 start_min: rule.start_min,
                 end_min: rule.end_min,
                 days: rule.days,
                 quota_min: rule.quota_min,
-                enabled: rule.enabled,
             })
         })
         .collect();
@@ -370,7 +496,7 @@ pub fn candidates(conn: &Connection, installed: &[InstalledApp]) -> rusqlite::Re
 }
 
 /// What the "Ajouter" / "Modifier" sheet sends.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RuleInput {
     /// An app or website already seen…
@@ -387,6 +513,9 @@ pub struct RuleInput {
     pub days: i64,
     #[serde(default)]
     pub quota_min: i64,
+    /// Minutes to wait before lifting it (`UNLOCK_WAITS`).
+    #[serde(default)]
+    pub unlock_wait_min: i64,
 }
 
 /// Checks and stores a rule. Errors are sentences for the user.
@@ -406,6 +535,9 @@ pub fn save(conn: &Connection, input: RuleInput, installed: &[InstalledApp]) -> 
     }
     if input.mode == REMIND && !REMIND_RANGE.contains(&input.quota_min) {
         return Err("Choisis un rappel entre 5 minutes et 4 heures".into());
+    }
+    if !UNLOCK_WAITS.contains(&input.unlock_wait_min) {
+        return Err("Attente inconnue".into());
     }
     let app_id = if let Some(domain) = input.domain.as_deref() {
         let domain = categories::clean_domain(domain)
@@ -450,6 +582,38 @@ pub fn save(conn: &Connection, input: RuleInput, installed: &[InstalledApp]) -> 
     } else {
         return Err("Choisis un site ou un logiciel".into());
     };
+    // A rule that makes the user wait, while on: its settings stay; its level can go up at
+    // once, or down one step later (asking again does not start that wait over).
+    let now = Local::now().timestamp();
+    if let Some(old) = db::rules(conn).map_err(|e| e.to_string())?.into_iter().find(|rule| rule.app_id == app_id) {
+        if locked(&old, now) {
+            let same = old.mode == input.mode
+                && old.start_min == input.start_min
+                && old.end_min == input.end_min
+                && old.days == input.days
+                && old.quota_min == input.quota_min;
+            if !same {
+                return Err("Ce blocage demande d'attendre : désactive-le d'abord, puis modifie-le.".into());
+            }
+            let current = wait_of(&old, now);
+            if input.unlock_wait_min == current {
+                // The same level: a lower one on its way is cancelled, nothing else changes.
+                db::set_wait_lower(conn, old.id, 0, 0).map_err(|e| e.to_string())?;
+                return Ok(old.id);
+            }
+            if input.unlock_wait_min < current {
+                if level_below(current) != Some(input.unlock_wait_min) {
+                    return Err("Tu ne peux baisser le niveau que d'un cran à la fois.".into());
+                }
+                if !(old.wait_lower_at > now && old.wait_lower_to == input.unlock_wait_min) {
+                    let at = now + lowering_wait(current) * 60;
+                    db::set_wait_lower(conn, old.id, input.unlock_wait_min, at).map_err(|e| e.to_string())?;
+                }
+                return Ok(old.id);
+            }
+            // A higher level: right away (below).
+        }
+    }
     let rule = db::Rule {
         id: 0,
         app_id,
@@ -460,6 +624,11 @@ pub fn save(conn: &Connection, input: RuleInput, installed: &[InstalledApp]) -> 
         quota_min: input.quota_min,
         enabled: true,
         snooze_until: 0,
+        snooze_from: 0,
+        unlock_wait_min: input.unlock_wait_min,
+        disable_at: 0,
+        wait_lower_to: 0,
+        wait_lower_at: 0,
     };
     db::save_rule(conn, &rule).map_err(|e| e.to_string())
 }
@@ -514,6 +683,11 @@ mod tests {
             quota_min: 30,
             enabled: true,
             snooze_until: 0,
+            snooze_from: 0,
+            unlock_wait_min: 0,
+            disable_at: 0,
+            wait_lower_to: 0,
+            wait_lower_at: 0,
         }
     }
 
@@ -580,6 +754,93 @@ mod tests {
     }
 
     #[test]
+    fn a_wait_delays_unblocking_and_switching_off() {
+        let conn = db::open(std::path::Path::new(":memory:")).unwrap();
+        let site = db::ensure_site(&conn, "tiktok.com", "social").unwrap();
+        let input = RuleInput {
+            app_id: Some(site),
+            app_key: None,
+            domain: None,
+            mode: ALWAYS.into(),
+            start_min: 0,
+            end_min: 0,
+            days: 127,
+            quota_min: 0,
+            unlock_wait_min: 5,
+        };
+        let id = save(&conn, input.clone(), &[]).unwrap();
+        let now = Local::now().timestamp();
+        let at = |ts: i64| Now { time: Local.timestamp_opt(ts, 0).unwrap(), focus_until: 0, used_today: HashMap::new() };
+        let rule = || db::rules(&conn).unwrap().remove(0);
+
+        // "Débloquer 5 min": still paused during the 5 minutes of wait, then lifted 5 minutes.
+        let unlock = ask_unlock(&conn, &rule(), 5, now).unwrap();
+        assert_eq!(unlock, Unlock { from: now + 300, until: now + 600 });
+        assert!(evaluate(&rule(), &at(now + 299)).is_some());
+        assert!(evaluate(&rule(), &at(now + 300)).is_none());
+        assert!(evaluate(&rule(), &at(now + 600)).is_some());
+        assert_eq!(unlock_at(&rule(), now + 10), Some(now + 300));
+        // Asking again does not start the wait over.
+        assert_eq!(ask_unlock(&conn, &rule(), 5, now + 100).unwrap(), unlock);
+
+        // While on: no other settings, no deleting; a longer wait is fine.
+        let mut looser = input.clone();
+        looser.mode = QUOTA.into();
+        looser.quota_min = 60;
+        assert!(save(&conn, looser.clone(), &[]).is_err());
+        assert!(delete(&conn, id, now).is_err());
+        let mut stricter = input.clone();
+        stricter.unlock_wait_min = 10;
+        assert!(save(&conn, stricter, &[]).is_ok());
+        assert_eq!(rule().unlock_wait_min, 10);
+
+        // Switching off waits too; switching on cancels it.
+        assert_eq!(switch(&conn, id, false, now).unwrap(), Some(now + 600));
+        assert!(is_on(&rule(), now + 599) && !is_on(&rule(), now + 600));
+        assert_eq!(switch(&conn, id, false, now + 5).unwrap(), Some(now + 600)); // no restart
+        assert_eq!(switch(&conn, id, true, now + 10).unwrap(), None);
+        assert_eq!(rule().disable_at, 0);
+        let now = Local::now().timestamp();
+
+        // Its level goes down one step only, after 10 minutes from level 4 (5 otherwise);
+        // asking again does not start over; the same level cancels; meanwhile it still waits.
+        let mut lower = input.clone();
+        lower.unlock_wait_min = 1;
+        assert!(save(&conn, lower.clone(), &[]).is_err()); // 10 → 1: two steps
+        lower.unlock_wait_min = 5;
+        save(&conn, lower.clone(), &[]).unwrap();
+        let asked = rule().wait_lower_at;
+        assert_eq!(rule().wait_lower_to, 5);
+        assert!((now + 600..=Local::now().timestamp() + 600).contains(&asked));
+        save(&conn, lower.clone(), &[]).unwrap();
+        assert_eq!(rule().wait_lower_at, asked);
+        assert_eq!(wait_of(&rule(), asked - 1), 10);
+        assert_eq!(wait_of(&rule(), asked), 5);
+        let mut same = input.clone();
+        same.unlock_wait_min = 10;
+        save(&conn, same, &[]).unwrap();
+        assert_eq!(rule().wait_lower_at, 0);
+        save(&conn, lower, &[]).unwrap();
+        settle(&conn, rule().wait_lower_at).unwrap();
+        assert_eq!((rule().unlock_wait_min, rule().wait_lower_at), (5, 0));
+        assert_eq!(lowering_wait(5), 5);
+        assert_eq!(level_below(0), None);
+
+        // Once off for real, it can be edited and deleted.
+        switch(&conn, id, false, now).unwrap();
+        settle(&conn, now + 300).unwrap();
+        assert!(!rule().enabled);
+        assert!(delete(&conn, id, now + 300).is_ok());
+        assert!(db::rules(&conn).unwrap().is_empty());
+
+        // Without a wait, everything is immediate as before.
+        let id = save(&conn, RuleInput { unlock_wait_min: 0, ..input }, &[]).unwrap();
+        assert_eq!(ask_unlock(&conn, &rule(), 5, now).unwrap(), Unlock { from: now, until: now + 300 });
+        assert_eq!(switch(&conn, id, false, now).unwrap(), None);
+        assert!(!rule().enabled);
+    }
+
+    #[test]
     fn windows_programs_are_protected() {
         let app = |path: &str| db::App {
             path: path.into(),
@@ -635,6 +896,7 @@ mod tests {
             end_min: 0,
             days: 127,
             quota_min: 0,
+            unlock_wait_min: 0,
         };
         save(&conn, input, &installed).unwrap();
         let list = candidates(&conn, &installed).unwrap();

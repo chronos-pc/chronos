@@ -55,6 +55,15 @@
       ],
       note: 'Elle reste installée, même après un redémarrage.',
     },
+    opera: {
+      folder: 'chromium',
+      steps: [
+        'Dans Opera ou Opera GX, ouvre la page opera://extensions',
+        'Active « Mode développeur », en haut à droite',
+        "Clique sur « Charger l'extension non empaquetée » et choisis le dossier ouvert ci-dessous",
+      ],
+      note: 'Elle reste installée, même après un redémarrage.',
+    },
   };
 
   async function load() {

@@ -83,7 +83,7 @@
 </section>
 
 <p class="footnote">
-  {t("Le blocage reste souple : depuis la page de pause, tu peux toujours débloquer 5 minutes, et chaque règle se coupe d'un clic.")}
+  {t("Depuis la page de pause, tu peux débloquer 5 minutes, et chaque règle se coupe d'un clic : tout de suite, ou après l'attente choisie dans la règle.")}
 </p>
 
 <style>

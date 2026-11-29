@@ -41,6 +41,25 @@
   "unlocking": {
     "message": "Unblocking…"
   },
+  "unlockAfter": {
+    "message": "Wait $MINUTES$ min, then unblock",
+    "placeholders": {
+      "minutes": {
+        "content": "$1"
+      }
+    }
+  },
+  "unlockIn": {
+    "message": "Unblocking in $TIME$",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "unlocked": {
+    "message": "Unblocked for 5 minutes"
+  },
   "closeTab": {
     "message": "Close the tab"
   },

@@ -4,7 +4,9 @@
   import AppIcon from './AppIcon.svelte';
   import Icon from './Icon.svelte';
   import { fetchCandidates } from '../lib/api';
-  import { dayLetters, dayNames, formatMinutes, formatTimeOfDay } from '../lib/format';
+  import { clock } from '../lib/clock.svelte';
+  import { dayLetters, dayNames, formatCountdown, formatMinutes, formatTimeOfDay } from '../lib/format';
+  import { LEVELS, WAITS, levelOf, loweringWait, waitBelow } from '../lib/levels';
   import { play } from '../lib/sound';
   import { sheetIn, sheetOut } from '../lib/transitions';
   import type { BlockCandidate, BlockMode, BlockRule, RuleInput } from '../lib/types';
@@ -33,6 +35,15 @@
   /** A reminder after this many minutes in a row. */
   const REMINDERS = [15, 20, 30, 45, 60, 90];
   const QUOTAS = [15, 30, 45, 60, 90, 120];
+  /** A new rule starts with the level chosen last time. */
+  function lastWait(): number {
+    try {
+      const saved = Number(localStorage.getItem('unlock-wait'));
+      return WAITS.includes(saved) ? saved : 0;
+    } catch {
+      return 0;
+    }
+  }
   /** Every quarter of an hour, as minutes after midnight. */
   const TIMES = Array.from({ length: 96 }, (_, i) => i * 15);
   /** Rows shown at once; typing a name finds the others. */
@@ -56,6 +67,7 @@
   let days = $state(127);
   let quotaMin = $state(30);
   let remindMin = $state(30);
+  let unlockWait = $state(0);
   let error = $state('');
   let saving = $state(false);
 
@@ -74,6 +86,8 @@
       days = rule.days;
       quotaMin = rule.mode === 'quota' ? rule.quotaMin || 30 : 30;
       remindMin = rule.mode === 'remind' ? rule.quotaMin || 30 : 30;
+      // A lower level on its way is the one selected: saving as is keeps it.
+      unlockWait = rule.waitLowerTo ?? rule.unlockWaitMin;
     } else {
       tab = 'site';
       picked = null;
@@ -83,6 +97,7 @@
       days = 127;
       quotaMin = 30;
       remindMin = 30;
+      unlockWait = lastWait();
       // The first time, listing the installed programs takes a few seconds.
       loading = true;
       fetchCandidates()
@@ -91,6 +106,15 @@
         .finally(() => (loading = false));
     }
   });
+
+  /** A rule that makes the user wait, while on: only its level can change. */
+  const locked = $derived(!!rule && rule.enabled && rule.unlockWaitMin > 0);
+  /** Its level now (when locked). */
+  const current = $derived(rule?.unlockWaitMin ?? 0);
+  /** Levels it can go to: any higher one, or the one just below (later). */
+  function reachable(wait: number): boolean {
+    return !locked || wait >= current || wait === waitBelow(current);
+  }
 
   /** "https://www.Instagram.com/explore" → "instagram.com" when it looks like a website. */
   const typedDomain = $derived.by(() => {
@@ -159,6 +183,7 @@
       endMin: mode === 'schedule' ? endMin : 0,
       days: mode === 'always' ? 127 : days,
       quotaMin: mode === 'quota' ? quotaMin : mode === 'remind' ? remindMin : 0,
+      unlockWaitMin: mode === 'remind' ? 0 : unlockWait,
     };
     if (rule) input.appId = rule.appId;
     else if (pickedDomain) input.domain = pickedDomain;
@@ -166,6 +191,13 @@
     else if (target?.key) input.appKey = target.key;
     try {
       await onsave(input);
+      if (mode !== 'remind') {
+        try {
+          localStorage.setItem('unlock-wait', String(unlockWait));
+        } catch {
+          /* the choice is not remembered */
+        }
+      }
     } catch (reason) {
       error = String(reason);
       saving = false;
@@ -197,6 +229,18 @@
             <p>{rule.kind === 'site' ? t('Site') : t('Logiciel')} · {t('choisis quand le mettre en pause')}</p>
           </div>
         </div>
+        {#if locked}
+          <p class="locked">
+            <Icon name="lock" size={15} />
+            <span>
+              {t("Ce blocage est au niveau {l} : il faut attendre {n} min pour le débloquer ou le désactiver. Pour le modifier ou le supprimer, désactive-le d'abord. Ici, son niveau peut monter tout de suite, ou baisser d'un cran {m} min plus tard.", {
+                l: levelOf(rule.unlockWaitMin),
+                n: rule.unlockWaitMin,
+                m: loweringWait(rule.unlockWaitMin),
+              })}
+            </span>
+          </p>
+        {/if}
       {:else}
         <h3 id="rule-title">{t('Nouveau blocage')}</h3>
         <p class="lead">{t('Quoi mettre en pause ?')}</p>
@@ -251,7 +295,7 @@
 
       <div class="modes">
         {#each MODES as option (option.value)}
-          <button class="mode" class:on={mode === option.value} onclick={() => chooseMode(option.value)}>
+          <button class="mode" class:on={mode === option.value} disabled={locked} onclick={() => chooseMode(option.value)}>
             <span class="label">{t(option.label)}</span>
             <span class="hint">{t(option.hint)}</span>
           </button>
@@ -262,14 +306,14 @@
         <div class="times">
           <label>
             <span>{t('De')}</span>
-            <select bind:value={startMin}>
+            <select bind:value={startMin} disabled={locked}>
               {#each TIMES as time (time)}<option value={time}>{formatTimeOfDay(time)}</option>{/each}
             </select>
           </label>
           <span class="arrow" aria-hidden="true">→</span>
           <label>
             <span>À</span>
-            <select bind:value={endMin}>
+            <select bind:value={endMin} disabled={locked}>
               {#each TIMES as time (time)}<option value={time}>{formatTimeOfDay(time)}</option>{/each}
             </select>
           </label>
@@ -280,7 +324,7 @@
       {:else if mode === 'quota'}
         <div class="quotas">
           {#each QUOTAS as minutes (minutes)}
-            <button class="quota" class:on={quotaMin === minutes} onclick={() => { quotaMin = minutes; play('tap'); }}>
+            <button class="quota" class:on={quotaMin === minutes} disabled={locked} onclick={() => { quotaMin = minutes; play('tap'); }}>
               {formatMinutes(minutes)}
             </button>
           {/each}
@@ -289,7 +333,7 @@
       {:else if mode === 'remind'}
         <div class="quotas">
           {#each REMINDERS as minutes (minutes)}
-            <button class="quota" class:on={remindMin === minutes} onclick={() => { remindMin = minutes; play('tap'); }}>
+            <button class="quota" class:on={remindMin === minutes} disabled={locked} onclick={() => { remindMin = minutes; play('tap'); }}>
               {formatMinutes(minutes)}
             </button>
           {/each}
@@ -300,17 +344,59 @@
       {#if mode !== 'always'}
         <div class="days" role="group" aria-label={t('Jours')}>
           {#each dayLetters() as letter, i (i)}
-            <button class="day" class:on={(days & (1 << i)) !== 0} aria-pressed={(days & (1 << i)) !== 0} aria-label={dayNames()[i]} onclick={() => toggleDay(i)}>
+            <button class="day" class:on={(days & (1 << i)) !== 0} aria-pressed={(days & (1 << i)) !== 0} aria-label={dayNames()[i]} disabled={locked} onclick={() => toggleDay(i)}>
               {letter}
             </button>
           {/each}
         </div>
       {/if}
 
+      {#if mode !== 'remind'}
+        <p class="lead">{t('Niveau de blocage')}</p>
+        <div class="quotas waits">
+          {#each LEVELS as level, i (level.wait)}
+            <button
+              class="quota level"
+              class:on={unlockWait === level.wait}
+              disabled={!reachable(level.wait)}
+              onclick={() => {
+                unlockWait = level.wait;
+                play('tap');
+              }}
+            >
+              <span>{t('Niveau {n}', { n: i + 1 })}</span>
+              <small>{t(level.hint)}</small>
+            </button>
+          {/each}
+        </div>
+        <p class="note">
+          {#if locked && rule?.waitLowerAt && unlockWait === rule.waitLowerTo}
+            {t('Passe au niveau {n} dans {time}. Choisis le niveau {c} pour annuler.', {
+              n: levelOf(rule.waitLowerTo ?? 0),
+              time: formatCountdown(rule.waitLowerAt - clock.now),
+              c: levelOf(current),
+            })}
+          {:else if locked && unlockWait < current}
+            {t('Le niveau {n} prendra effet {m} min après l\'enregistrement ; en attendant, le niveau {c} reste en place.', {
+              n: levelOf(unlockWait),
+              m: loweringWait(current),
+              c: levelOf(current),
+            })}
+          {:else if unlockWait === 0}
+            {t('Niveau 1 : « Débloquer 5 min » et la désactivation marchent tout de suite.')}
+          {:else}
+            {t("« Débloquer 5 min » et la désactivation ne marchent qu'après {n} min d'attente. Tant que le blocage est actif, il ne peut être ni modifié ni supprimé : son niveau peut monter, ou baisser d'un cran {m} min plus tard.", {
+              n: unlockWait,
+              m: loweringWait(unlockWait),
+            })}
+          {/if}
+        </p>
+      {/if}
+
       {#if error}<p class="error" role="alert">{error}</p>{/if}
 
       <div class="actions">
-        {#if rule}
+        {#if rule && !locked}
           <button class="delete" onclick={() => rule && ondelete(rule)}>{t('Supprimer')}</button>
         {/if}
         <button class="ghost" onclick={onclose}>{t('Annuler')}</button>
@@ -529,6 +615,46 @@
     grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 6px;
     margin-top: 14px;
+  }
+  .quotas.waits {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    margin-top: 0;
+  }
+  .quota.level {
+    display: grid;
+    align-content: center;
+    gap: 1px;
+    height: 52px;
+    padding: 0 4px;
+  }
+  .quota.level small {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--fg-2);
+  }
+  .mode:disabled,
+  .quota:disabled,
+  .day:disabled,
+  select:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .locked {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    margin: 16px 0 0;
+    padding: 12px 14px;
+    border-radius: var(--r-tile);
+    background: var(--blue-soft);
+    color: var(--fg);
+    font-size: var(--fs-label);
+    line-height: 1.45;
+  }
+  .locked :global(svg) {
+    flex: none;
+    margin-top: 2px;
+    color: var(--blue);
   }
   .quota {
     height: 42px;

@@ -61,13 +61,14 @@ const VIDEO_SITES: &[&str] = &[
     "france.tv", "arte.tv", "molotov.tv", "max.com", "spotify.com", "deezer.com",
 ];
 
-/// Browsers whose extension can report the website in front.
-/// Browsers the extension exists for: program → name used by the bridge.
+/// Browsers whose extension can report the website in front: program → name used by the
+/// bridge. Opera and Opera GX share opera.exe.
 const BROWSERS: &[(&str, &str)] = &[
     ("firefox.exe", "firefox"),
     ("chrome.exe", "chrome"),
     ("msedge.exe", "edge"),
     ("brave.exe", "brave"),
+    ("opera.exe", "opera"),
 ];
 
 pub fn default_category(exe: &str) -> &'static str {
@@ -188,6 +189,8 @@ mod tests {
         assert_eq!(browser_of("Firefox.EXE"), Some("firefox"));
         assert_eq!(browser_of("chrome.exe"), Some("chrome"));
         assert_eq!(browser_of("msedge.exe"), Some("edge"));
-        assert_eq!(browser_of("opera.exe"), None);
+        assert_eq!(browser_of("brave.exe"), Some("brave"));
+        assert_eq!(browser_of("Opera.exe"), Some("opera")); // Opera GX too
+        assert_eq!(browser_of("vivaldi.exe"), None);
     }
 }

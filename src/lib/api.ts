@@ -16,6 +16,7 @@ import type {
   Timeline,
   TimeUnit,
   TrackerStatus,
+  Unlock,
   UpdateInfo,
   Usage,
   WeekSummary,
@@ -72,16 +73,17 @@ export function deleteRule(id: number): Promise<void> {
   return withSync(isTauri ? call<void>('delete_block_rule', { id }) : Promise.resolve(preview.remove(id)));
 }
 
-export function setRuleEnabled(id: number, enabled: boolean): Promise<void> {
+/** Resolves with when a switch-off that waits will happen (unix seconds), else null. */
+export function setRuleEnabled(id: number, enabled: boolean): Promise<number | null> {
   return withSync(isTauri
-    ? call<void>('set_block_rule_enabled', { id, enabled })
+    ? call<number | null>('set_block_rule_enabled', { id, enabled })
     : Promise.resolve(preview.setEnabled(id, enabled)));
 }
 
-/** "Débloquer N min". */
-export function snoozeRule(id: number, minutes: number): Promise<void> {
+/** "Débloquer N min": resolves with when the unblock starts (after the rule's wait) and ends. */
+export function snoozeRule(id: number, minutes: number): Promise<Unlock> {
   return isTauri
-    ? call<void>('snooze_block_rule', { id, minutes })
+    ? call<Unlock>('snooze_block_rule', { id, minutes })
     : Promise.resolve(preview.snooze(id, minutes));
 }
 

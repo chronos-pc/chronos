@@ -1,16 +1,17 @@
 <script lang="ts">
-  /* The Chronos logo in the app, colored by the chosen style (--logo-1 … --logo-4,
+  /* The Chronos logo in the app, colored by the chosen style (--logo-2 … --logo-4,
      src/styles/themes.css). The Windows icons use the same drawing in black and white. */
-  import { CHECK, CHECK_STROKE, RING, SIZE, TILE, between, ringPieces } from '../lib/logo';
+  import { LOTUS, LOTUS_BOTTOM, LOTUS_TOP, SIZE, TILE } from '../lib/logo';
 
   let { size = 44 }: { size?: number } = $props();
 
-  const VARS = ['var(--logo-1)', 'var(--logo-2)', 'var(--logo-3)', 'var(--logo-4)'];
-  const pieces = ringPieces().map((piece) => {
-    const { from, to, mix } = between(piece.at);
-    const share = Math.round((1 - mix) * 100);
-    return { d: piece.d, color: `color-mix(in oklch, ${VARS[from]} ${share}%, ${VARS[to]})` };
-  });
+  /** From the bright tip of the middle petal down to the style's two colors (mixed in oklch). */
+  const STOPS = [
+    { at: 0, color: 'var(--logo-2)' },
+    { at: 0.3, color: 'color-mix(in oklch, var(--logo-2) 40%, var(--logo-3))' },
+    { at: 0.6, color: 'var(--logo-3)' },
+    { at: 1, color: 'var(--logo-4)' },
+  ];
   const id = `logo-${Math.random().toString(36).slice(2, 8)}`;
 </script>
 
@@ -33,6 +34,11 @@
       <stop offset="0.45" stop-color="#ffffff" stop-opacity="0.05" />
       <stop offset="1" stop-color="#ffffff" stop-opacity="0.2" />
     </linearGradient>
+    <linearGradient id="{id}-flower" gradientUnits="userSpaceOnUse" x1="0" y1={LOTUS_TOP} x2="0" y2={LOTUS_BOTTOM}>
+      {#each STOPS as stop (stop.at)}
+        <stop offset={stop.at} style:stop-color={stop.color} />
+      {/each}
+    </linearGradient>
     <filter id="{id}-glow" x="-30%" y="-30%" width="160%" height="160%">
       <feGaussianBlur stdDeviation="22" />
     </filter>
@@ -50,25 +56,9 @@
     stroke="url(#{id}-rim)"
     stroke-width="8"
   />
-  <!-- Glow: the same ring, blurred, behind it. -->
-  <g fill="none" stroke-width={RING.stroke * 1.6} stroke-linecap="round" filter="url(#{id}-glow)" opacity="0.75">
-    {#each pieces as piece, i (i)}
-      <path d={piece.d} style:stroke={piece.color} />
-    {/each}
-  </g>
-  <g fill="none" stroke-width={RING.stroke} stroke-linecap="round">
-    {#each pieces as piece, i (i)}
-      <path d={piece.d} style:stroke={piece.color} />
-    {/each}
-  </g>
-  <path
-    d={CHECK}
-    fill="none"
-    stroke="#ececf1"
-    stroke-width={CHECK_STROKE}
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  />
+  <!-- Glow: the same flower, blurred, behind it. -->
+  <path d={LOTUS} fill-rule="evenodd" fill="url(#{id}-flower)" filter="url(#{id}-glow)" opacity="0.7" />
+  <path d={LOTUS} fill-rule="evenodd" fill="url(#{id}-flower)" />
 </svg>
 
 <style>

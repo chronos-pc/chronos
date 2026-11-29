@@ -76,7 +76,7 @@ pub fn export(conn: &Connection) -> rusqlite::Result<Vec<Record>> {
 
     let mut rules = conn.prepare(
         "SELECT a.path, a.name, a.kind, a.category, a.exe, r.mode, r.start_min, r.end_min, r.days,
-                r.quota_min, r.enabled, r.updated
+                r.quota_min, r.enabled, r.updated, r.unlock_wait_min
          FROM block_rules r JOIN apps a ON a.id = r.app_id",
     )?;
     for row in rules.query_map([], |row| {
@@ -94,6 +94,7 @@ pub fn export(conn: &Connection) -> rusqlite::Result<Vec<Record>> {
                 "days": row.get::<_, i64>(8)?,
                 "quotaMin": row.get::<_, i64>(9)?,
                 "enabled": row.get::<_, bool>(10)?,
+                "unlockWait": row.get::<_, i64>(12)?,
             }),
             updated: row.get(11)?,
             deleted: false,
@@ -293,12 +294,12 @@ fn apply_rule(conn: &Connection, record: &Record) -> rusqlite::Result<Merge> {
         }
     };
     conn.execute(
-        "INSERT INTO block_rules (app_id, mode, start_min, end_min, days, quota_min, enabled, updated)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+        "INSERT INTO block_rules (app_id, mode, start_min, end_min, days, quota_min, enabled, updated, unlock_wait_min)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
          ON CONFLICT(app_id) DO UPDATE SET
              mode = excluded.mode, start_min = excluded.start_min, end_min = excluded.end_min,
              days = excluded.days, quota_min = excluded.quota_min, enabled = excluded.enabled,
-             updated = excluded.updated",
+             updated = excluded.updated, unlock_wait_min = excluded.unlock_wait_min",
         params![
             app,
             text("mode"),
@@ -307,7 +308,8 @@ fn apply_rule(conn: &Connection, record: &Record) -> rusqlite::Result<Merge> {
             number("days"),
             number("quotaMin"),
             value["enabled"].as_bool().unwrap_or(true),
-            record.updated
+            record.updated,
+            number("unlockWait")
         ],
     )?;
     conn.execute("DELETE FROM sync_deleted WHERE kind = 'rule' AND key = ?1", [&record.key])?;
@@ -491,6 +493,11 @@ mod tests {
                 quota_min: 30,
                 enabled: true,
                 snooze_until: 0,
+                snooze_from: 0,
+                unlock_wait_min: 0,
+                disable_at: 0,
+                wait_lower_to: 0,
+                wait_lower_at: 0,
             },
         )
         .unwrap();
