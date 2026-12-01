@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Chronos · ton temps d'écran, enfin lisible</title>
+    <meta
+      name="description"
+      content="Chronos compte le temps passé dans chaque appli et sur chaque site, met en pause ce qui t'aspire et garde tout sur ton PC. Gratuit et open source, pour Windows 10 et 11."
+    />
+    <meta name="theme-color" content="#07070a" />
+    <meta property="og:title" content="Chronos · ton temps d'écran, enfin lisible" />
+    <meta
+      property="og:description"
+      content="Suivi du temps d'écran, blocage d'applis et de sites, Focus et tâches. Gratuit, open source, tout reste sur ton PC."
+    />
+    <meta property="og:image" content="captures/dashboard.webp" />
+    <link rel="icon" type="image/svg+xml" id="favicon" href="data:," />
+  </head>
+  <body class="is-loading">
+    <canvas class="scene" aria-hidden="true"></canvas>
+    <div class="grain" aria-hidden="true"></div>
+
+    <header class="nav">
+      <a class="brand" href="#accueil" aria-label="Chronos, haut de la page">
+        <span class="brand-logo"></span>
+        <span class="brand-name">Chronos</span>
+      </a>
+      <nav class="nav-links" aria-label="Sections">
+        <a href="#fonctionnalites">Fonctionnalités</a>
+        <a href="#apercu">Aperçu</a>
+        <a href="#confidentialite">Confidentialité</a>
+      </nav>
+      <a class="nav-cta" href="#telecharger">Télécharger</a>
+    </header>
+
+    <main>
+      <!-- Accueil -->
+      <section class="hero" id="accueil">
+        <div class="logo-spot" role="img" aria-label="Logo de Chronos">
+          <span class="fallback-logo"></span>
+        </div>
+        <div class="hero-left">
+          <p class="eyebrow" data-hero style="--d: 0s">Temps d'écran · Windows 10 et 11</p>
+          <h1 class="display hero-title" data-hero style="--d: 0.08s">Vois enfin où part ton temps.</h1>
+          <div class="hero-actions" data-hero style="--d: 0.16s">
+            <a class="cta" href="#telecharger">
+              <span>Télécharger</span>
+              <span class="knob" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M6 13l6 6 6-6" /></svg>
+              </span>
+            </a>
+            <a class="link" href="#apercu"><span class="dot"></span>Voir l'appli</a>
+          </div>
+        </div>
+        <div class="hero-right" data-hero style="--d: 0.24s">
+          <p class="big-light">100&#8239;% local</p>
+          <p class="lede">
+            Chronos compte le temps passé dans chaque appli et sur chaque site, met en pause ce qui t'aspire, et
+            garde tout sur ton PC.
+          </p>
+        </div>
+        <p class="wordmark" aria-hidden="true">
+          <span class="wm-inner"><span style="--i: 0">C</span><span style="--i: 1">H</span><span style="--i: 2">R</span><span style="--i: 3">O</span><span style="--i: 4">N</span><span style="--i: 5">O</span><span style="--i: 6">S</span></span>
+        </p>
+        <div class="hero-bottom" data-hero style="--d: 0.4s">
+          <span>Défile, la courbe te suit</span>
+          <span>v<span data-version>0.7</span> · Gratuit · Open source</span>
+        </div>
+      </section>
+
+      <!-- 01 Le constat -->
+      <section class="section constat" id="constat">
+        <div class="container">
+          <p class="eyebrow reveal">01 · Le constat</p>
+          <h2 class="display h2" data-scramble>Chaque minute compte.<br />Chaque scroll aussi.</h2>
+          <p class="lede reveal">
+            Une vidéo, puis dix. Un message, puis une heure. Le temps file sans prévenir&#8239;: Chronos trace la
+            courbe de ta journée, appli par appli, site par site.
+          </p>
+          <div class="chart" data-chart aria-label="Exemple : minutes d'écran par demi-heure, de 8 h à minuit, avec des pics sur TikTok, YouTube et Instagram" role="img">
+            <div class="chart-grid"></div>
+            <div class="chart-x"></div>
+          </div>
+          <p class="chart-caption reveal">Une journée type, minutes d'écran par demi-heure.</p>
+        </div>
+      </section>
+
+      <!-- 02 Fonctionnalités -->
+      <section class="section features" id="fonctionnalites">
+        <div class="container">
+          <p class="eyebrow reveal">02 · Ce que fait Chronos</p>
+          <h2 class="display h2" data-scramble>Tout ce qu'il faut.<br />Rien de plus.</h2>
+          <ol class="feat-list">
+            <li class="feat reveal" data-img="dashboard">
+              <span class="feat-num">01</span>
+              <h3 class="feat-title">Suivi</h3>
+              <p class="feat-text">
+                Le temps passé dans chaque appli et sur chaque site, à la seconde près. Même la vidéo que tu regardes
+                sans toucher la souris.
+              </p>
+            </li>
+            <li class="feat reveal" data-img="blocks">
+              <span class="feat-num">02</span>
+              <h3 class="feat-title">Blocages</h3>
+              <p class="feat-text">
+                TikTok après 22&#8239;h&#8239;? En pause. Toute la journée, sur un horaire, ou après ton quota de
+                minutes.
+              </p>
+            </li>
+            <li class="feat reveal" data-img="tasks">
+              <span class="feat-num">03</span>
+              <h3 class="feat-title">Focus</h3>
+              <p class="feat-text">Choisis une tâche, lance 25 minutes de Focus, puis 5 de pause. Le reste attend.</p>
+            </li>
+            <li class="feat reveal" data-img="trends">
+              <span class="feat-num">04</span>
+              <h3 class="feat-title">Évolution</h3>
+              <p class="feat-text">Tes courbes jour après jour, de la seconde à l'année, activité par activité.</p>
+            </li>
+            <li class="feat reveal" data-img="history">
+              <span class="feat-num">05</span>
+              <h3 class="feat-title">Coach</h3>
+              <p class="feat-text">Un objectif par jour, des rappels doux, et un bilan chaque dimanche soir.</p>
+            </li>
+          </ol>
+        </div>
+        <img class="feat-preview" alt="" aria-hidden="true" />
+      </section>
+
+      <!-- 03 Aperçu -->
+      <section class="section apercu" id="apercu">
+        <div class="container">
+          <p class="eyebrow reveal">03 · Aperçu</p>
+          <h2 class="display h2" data-scramble>Dans l'appli.</h2>
+          <div class="shots">
+            <article class="shot">
+              <div class="shot-spot" data-img="dashboard" data-z="40">
+                <img src="captures/dashboard.webp" alt="Tableau de bord de Chronos : l'anneau des activités, le rythme heure par heure et les applis les plus utilisées" loading="lazy" />
+              </div>
+              <div class="shot-text reveal">
+                <p class="shot-num">01</p>
+                <h3>Tableau de bord</h3>
+                <p>Ta journée en un coup d'œil&#8239;: l'anneau des activités, ton rythme heure par heure, ce que tu utilises le plus.</p>
+              </div>
+            </article>
+            <article class="shot">
+              <div class="shot-spot" data-img="trends" data-z="-40">
+                <img src="captures/trends.webp" alt="Onglet Évolution : courbes du temps d'écran total et de chaque activité" loading="lazy" />
+              </div>
+              <div class="shot-text reveal">
+                <p class="shot-num">02</p>
+                <h3>Évolution</h3>
+                <p>Zoome de l'année à la minute. Compare ton temps total avec ce qui compte vraiment.</p>
+              </div>
+            </article>
+            <article class="shot">
+              <div class="shot-spot" data-img="blocks" data-z="50">
+                <img src="captures/blocks.webp" alt="Page Blocages : une règle par appli ou par site" loading="lazy" />
+              </div>
+              <div class="shot-text reveal">
+                <p class="shot-num">03</p>
+                <h3>Blocages</h3>
+                <p>Une règle par appli ou par site. Tu restes libre&#8239;: 5 minutes de répit sont toujours possibles.</p>
+              </div>
+            </article>
+            <article class="shot">
+              <div class="shot-spot" data-img="tasks" data-z="-30">
+                <img src="captures/tasks.webp" alt="Page Tâches : la liste du jour" loading="lazy" />
+              </div>
+              <div class="shot-text reveal">
+                <p class="shot-num">04</p>
+                <h3>Tâches</h3>
+                <p>Ta liste du jour, et un Focus de 25 minutes sur la tâche choisie.</p>
+              </div>
+            </article>
+            <article class="shot">
+              <div class="shot-spot" data-img="history" data-z="40">
+                <img src="captures/history.webp" alt="Page Historique : chaque appli rangée dans une activité" loading="lazy" />
+              </div>
+              <div class="shot-text reveal">
+                <p class="shot-num">05</p>
+                <h3>Historique</h3>
+                <p>Chaque appli rangée dans la bonne activité. Un clic pour corriger.</p>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- 04 Styles -->
+      <section class="section styles" id="styles">
+        <div class="container">
+          <p class="eyebrow reveal">04 · Ton style</p>
+          <h2 class="display h2" data-scramble>Sept ambiances.</h2>
+          <p class="lede reveal">Du noir profond au blanc épuré&#8239;: l'interface change de couleurs, le lotus aussi.</p>
+          <div class="style-row">
+            <figure class="style-card reveal" style="--d: 0s">
+              <img src="captures/dashboard-epure-sombre.webp" alt="Style Épure sombre" loading="lazy" />
+              <figcaption><i style="--c: #ff5a1f"></i>Épure sombre</figcaption>
+            </figure>
+            <figure class="style-card reveal" style="--d: 0.04s">
+              <img src="captures/dashboard-epure.webp" alt="Style Épure" loading="lazy" />
+              <figcaption><i style="--c: #f2f2f4"></i>Épure</figcaption>
+            </figure>
+            <figure class="style-card reveal" style="--d: 0.08s">
+              <img src="captures/dashboard-aurore.webp" alt="Style Aurore" loading="lazy" />
+              <figcaption><i style="--c: #5ee6c0"></i>Aurore</figcaption>
+            </figure>
+            <figure class="style-card reveal" style="--d: 0.12s">
+              <img src="captures/dashboard-mono.webp" alt="Style Noir et blanc" loading="lazy" />
+              <figcaption><i style="--c: #e5e5ea"></i>Noir et blanc</figcaption>
+            </figure>
+            <figure class="style-card reveal" style="--d: 0.16s">
+              <img src="captures/dashboard-ocean.webp" alt="Style Océan" loading="lazy" />
+              <figcaption><i style="--c: #3b82f6"></i>Océan</figcaption>
+            </figure>
+            <figure class="style-card reveal" style="--d: 0.2s">
+              <img src="captures/dashboard-crepuscule.webp" alt="Style Crépuscule" loading="lazy" />
+              <figcaption><i style="--c: #ff9f43"></i>Crépuscule</figcaption>
+            </figure>
+            <figure class="style-card reveal" style="--d: 0.24s">
+              <img src="captures/dashboard-foret.webp" alt="Style Forêt" loading="lazy" />
+              <figcaption><i style="--c: #3ddc97"></i>Forêt</figcaption>
+            </figure>
+          </div>
+        </div>
+      </section>
+
+      <!-- 05 Confidentialité -->
+      <section class="section privacy" id="confidentialite">
+        <div class="container">
+          <p class="eyebrow reveal">05 · Confidentialité</p>
+          <h2 class="display h2" data-scramble>Tes données<br />restent chez toi.</h2>
+          <div class="privacy-grid">
+            <article class="glass-card reveal" style="--d: 0s">
+              <span class="pc-icon"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2.5" /><path d="M8 20h8M12 16v4" /></svg></span>
+              <h3>100&#8239;% local</h3>
+              <p>Tout est enregistré sur ton PC. Aucun compte obligatoire, aucun serveur Chronos.</p>
+            </article>
+            <article class="glass-card reveal" style="--d: 0.06s">
+              <span class="pc-icon"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z" /></svg></span>
+              <h3>Le site, pas la page</h3>
+              <p>Pour un site, Chronos retient youtube.com et le temps passé. Jamais l'adresse des pages ni leur titre.</p>
+            </article>
+            <article class="glass-card reveal" style="--d: 0.12s">
+              <span class="pc-icon"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14" /></svg></span>
+              <h3>Open source</h3>
+              <p>Le code est public, sous licence MIT. Chacun peut vérifier ce qu'il fait.</p>
+            </article>
+            <article class="glass-card reveal" style="--d: 0.18s">
+              <span class="pc-icon"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z" /><path d="M8.5 12.2l2.4 2.4 4.6-4.9" /></svg></span>
+              <h3>Sans pub</h3>
+              <p>Gratuit, sans publicité, et rien n'est revendu&#8239;: il n'y a rien à revendre.</p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- 06 Télécharger -->
+      <section class="section finale" id="telecharger">
+        <div class="container finale-grid">
+          <div class="finale-text">
+            <p class="eyebrow reveal">06 · À toi de jouer</p>
+            <h2 class="display phrase"><span data-scramble>Traquons tes mauvaises habitudes.</span><span class="phrase-end" aria-hidden="true"></span></h2>
+            <p class="lede reveal">Chronos est gratuit. Il s'installe en une minute et tourne discrètement près de l'horloge.</p>
+            <div class="finale-actions reveal">
+              <a class="cta cta-big" href="#" data-download="windows">
+                <span>Télécharger pour Windows</span>
+                <span class="knob" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M6 13l6 6 6-6" /></svg>
+                </span>
+              </a>
+              <p class="meta">Windows 10 et 11 · 64 bits · 4,4 Mo · version <span data-version>0.7</span></p>
+            </div>
+            <p class="ext-line reveal">
+              Pour suivre tes sites, ajoute l'extension&#8239;: Firefox, Chrome, Edge, Brave ou Opera.
+            </p>
+          </div>
+          <div class="badge-spot" role="img" aria-label="Fiche de Chronos : gardien de ton temps d'écran, pour Windows, gratuit, licence MIT">
+            <div class="fallback-badge">
+              <span class="fallback-logo"></span>
+              <strong>Chronos</strong>
+              <span>Gardien de ton temps d'écran</span>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>© 2026 Les contributeurs de Chronos · Licence MIT</span>
+      <span>Fait pour Windows · Tes données restent sur ton PC</span>
+    </footer>
+
+    <div class="badge-hit" aria-hidden="true"></div>
+    <div class="toast" role="status" aria-live="polite"></div>
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
