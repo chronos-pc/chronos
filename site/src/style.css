@@ -996,6 +996,25 @@ main,
   color: var(--fg-3);
 }
 
+.smartscreen {
+  max-width: 34em;
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--fg-3);
+}
+
+.footer a {
+  color: var(--fg-2);
+  text-decoration: underline;
+  text-decoration-color: rgba(255, 255, 255, 0.25);
+  text-underline-offset: 3px;
+}
+
+.footer a:hover {
+  color: var(--fg);
+}
+
 .ext-line {
   margin: 30px 0 0;
   font-size: 14px;

@@ -9,7 +9,7 @@
   import { LEVELS, WAITS, levelOf, loweringWait, waitBelow } from '../lib/levels';
   import { play } from '../lib/sound';
   import { sheetIn, sheetOut } from '../lib/transitions';
-  import type { BlockCandidate, BlockMode, BlockRule, RuleInput } from '../lib/types';
+  import type { BlockCandidate, BlockMode, BlockRule, RuleInput, Slot } from '../lib/types';
 
   /** Adds a rule (`rule` null) or edits one. `onsave` rejects with a sentence on error. */
   let {
@@ -46,6 +46,8 @@
   }
   /** Every quarter of an hour, as minutes after midnight. */
   const TIMES = Array.from({ length: 96 }, (_, i) => i * 15);
+  /** Time slots a schedule can have (`MAX_SLOTS` in blocking.rs). */
+  const MAX_SLOTS = 6;
   /** Rows shown at once; typing a name finds the others. */
   const LIMIT = 150;
 
@@ -62,8 +64,8 @@
   /** A website typed by the user and never visited. */
   let pickedDomain = $state<string | null>(null);
   let mode = $state<BlockMode>('always');
-  let startMin = $state(9 * 60);
-  let endMin = $state(18 * 60);
+  /** The schedule's slots: the first one, then the others (`MAX_SLOTS` in all). */
+  let slots = $state<Slot[]>([{ startMin: 9 * 60, endMin: 18 * 60 }]);
   let days = $state(127);
   let quotaMin = $state(30);
   let remindMin = $state(30);
@@ -81,8 +83,7 @@
       tab = rule.kind;
       picked = null;
       mode = rule.mode;
-      startMin = rule.startMin;
-      endMin = rule.endMin;
+      slots = [{ startMin: rule.startMin, endMin: rule.endMin }, ...(rule.moreSlots ?? []).map((slot) => ({ ...slot }))];
       days = rule.days;
       quotaMin = rule.mode === 'quota' ? rule.quotaMin || 30 : 30;
       remindMin = rule.mode === 'remind' ? rule.quotaMin || 30 : 30;
@@ -92,8 +93,7 @@
       tab = 'site';
       picked = null;
       mode = 'always';
-      startMin = 9 * 60;
-      endMin = 18 * 60;
+      slots = [{ startMin: 9 * 60, endMin: 18 * 60 }];
       days = 127;
       quotaMin = 30;
       remindMin = 30;
@@ -160,6 +160,22 @@
     play('segment');
   }
 
+  /** One more slot, an hour after the last one ends. */
+  function addSlot() {
+    const last = slots[slots.length - 1];
+    const startMin = (last.endMin + 60) % (24 * 60);
+    slots.push({ startMin, endMin: (startMin + 60) % (24 * 60) });
+    play('tap');
+  }
+
+  function removeSlot(index: number) {
+    slots.splice(index, 1);
+    play('tap');
+  }
+
+  /** The first slot going on after midnight, for the note under them. */
+  const overnight = $derived(slots.find((slot) => slot.endMin < slot.startMin));
+
   function toggleDay(index: number) {
     days ^= 1 << index;
     play('tap');
@@ -179,8 +195,9 @@
     error = '';
     const input: RuleInput = {
       mode,
-      startMin: mode === 'schedule' ? startMin : 0,
-      endMin: mode === 'schedule' ? endMin : 0,
+      startMin: mode === 'schedule' ? slots[0].startMin : 0,
+      endMin: mode === 'schedule' ? slots[0].endMin : 0,
+      moreSlots: mode === 'schedule' ? slots.slice(1).map((slot) => ({ ...slot })) : [],
       days: mode === 'always' ? 127 : days,
       quotaMin: mode === 'quota' ? quotaMin : mode === 'remind' ? remindMin : 0,
       unlockWaitMin: mode === 'remind' ? 0 : unlockWait,
@@ -303,23 +320,36 @@
       </div>
 
       {#if mode === 'schedule'}
-        <div class="times">
-          <label>
-            <span>{t('De')}</span>
-            <select bind:value={startMin} disabled={locked}>
-              {#each TIMES as time (time)}<option value={time}>{formatTimeOfDay(time)}</option>{/each}
-            </select>
-          </label>
-          <span class="arrow" aria-hidden="true">→</span>
-          <label>
-            <span>À</span>
-            <select bind:value={endMin} disabled={locked}>
-              {#each TIMES as time (time)}<option value={time}>{formatTimeOfDay(time)}</option>{/each}
-            </select>
-          </label>
-        </div>
-        {#if endMin < startMin}
-          <p class="note">{t("La pause continue après minuit, jusqu'au lendemain {time}.", { time: formatTimeOfDay(endMin) })}</p>
+        {#each slots as slot, i (i)}
+          <div class="times" class:more={i > 0}>
+            <label>
+              {#if i === 0}<span>{t('De')}</span>{/if}
+              <select bind:value={slot.startMin} disabled={locked} aria-label={t('De')}>
+                {#each TIMES as time (time)}<option value={time}>{formatTimeOfDay(time)}</option>{/each}
+              </select>
+            </label>
+            <span class="arrow" aria-hidden="true">→</span>
+            <label>
+              {#if i === 0}<span>{t('À')}</span>{/if}
+              <select bind:value={slot.endMin} disabled={locked} aria-label={t('À')}>
+                {#each TIMES as time (time)}<option value={time}>{formatTimeOfDay(time)}</option>{/each}
+              </select>
+            </label>
+            {#if slots.length > 1}
+              <button class="remove" aria-label={t('Retirer ce créneau')} disabled={locked} onclick={() => removeSlot(i)}>
+                <Icon name="close" size={14} stroke={2.2} />
+              </button>
+            {/if}
+          </div>
+        {/each}
+        {#if !locked && slots.length < MAX_SLOTS}
+          <button class="add-slot" onclick={addSlot}>
+            <Icon name="plus" size={14} stroke={2.4} />
+            {t('Ajouter un créneau')}
+          </button>
+        {/if}
+        {#if overnight}
+          <p class="note">{t("La pause continue après minuit, jusqu'au lendemain {time}.", { time: formatTimeOfDay(overnight.endMin) })}</p>
         {/if}
       {:else if mode === 'quota'}
         <div class="quotas">
@@ -609,6 +639,36 @@
   .arrow {
     padding-bottom: 10px;
     color: var(--fg-3);
+  }
+  .times.more {
+    margin-top: 8px;
+  }
+  .remove {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 32px;
+    height: 32px;
+    margin-bottom: 5px;
+    border-radius: 50%;
+    color: var(--fg-3);
+    transition:
+      background var(--dur-fast),
+      color var(--dur-fast);
+  }
+  .remove:hover:not(:disabled) {
+    background: var(--fill-2);
+    color: var(--fg);
+  }
+  .add-slot {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 10px;
+    padding: 6px 2px;
+    font-size: var(--fs-label);
+    font-weight: 600;
+    color: var(--blue);
   }
   .quotas {
     display: grid;

@@ -30,6 +30,8 @@ pub struct Rule {
     /// Schedule, in minutes after midnight. `end < start` spans midnight.
     pub start_min: i64,
     pub end_min: i64,
+    /// More slots of the same schedule (the first one is `start_min`–`end_min`).
+    pub more_slots: Vec<Slot>,
     /// Days the rule applies: Monday = 1, Tuesday = 2, … Sunday = 64.
     pub days: i64,
     /// Quota: minutes allowed per day.
@@ -46,6 +48,39 @@ pub struct Rule {
     /// A lower level asked: the wait becomes `wait_lower_to` at `wait_lower_at` (0: none).
     pub wait_lower_to: i64,
     pub wait_lower_at: i64,
+}
+
+impl Rule {
+    /// Every slot of its schedule: the first one, then the others.
+    pub fn slots(&self) -> impl Iterator<Item = Slot> + '_ {
+        std::iter::once(Slot { start_min: self.start_min, end_min: self.end_min })
+            .chain(self.more_slots.iter().copied())
+    }
+}
+
+/// A time slot of a schedule, in minutes after midnight (`end < start` spans midnight,
+/// `end == start` is the whole day).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Slot {
+    pub start_min: i64,
+    pub end_min: i64,
+}
+
+/// How the extra slots are stored and synced: "540-720,780-1080".
+pub fn slots_to_text(slots: &[Slot]) -> String {
+    slots.iter().map(|slot| format!("{}-{}", slot.start_min, slot.end_min)).collect::<Vec<_>>().join(",")
+}
+
+/// The slots of a stored text; anything malformed or outside the day is left out.
+pub fn slots_from_text(text: &str) -> Vec<Slot> {
+    text.split(',')
+        .filter_map(|pair| {
+            let (start, end) = pair.trim().split_once('-')?;
+            let slot = Slot { start_min: start.parse().ok()?, end_min: end.parse().ok()? };
+            ((0..1440).contains(&slot.start_min) && (0..1440).contains(&slot.end_min)).then_some(slot)
+        })
+        .collect()
 }
 
 /// A continuous stretch of use of one app, in unix seconds (`end` excluded).
@@ -67,7 +102,7 @@ pub struct BrowserTab {
     pub updated: i64,
 }
 
-const SCHEMA_VERSION: i64 = 11;
+const SCHEMA_VERSION: i64 = 12;
 
 const SCHEMA_V1: &str = "
     CREATE TABLE IF NOT EXISTS apps (
@@ -248,6 +283,19 @@ const SCHEMA_V11: &str = "
     ALTER TABLE block_rules ADD COLUMN wait_lower_to INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE block_rules ADD COLUMN wait_lower_at INTEGER NOT NULL DEFAULT 0;";
 
+/// More time slots per schedule rule ("540-720,780-1080"; the first stays in start_min and
+/// end_min), synced like the rest of the rule.
+const SCHEMA_V12: &str = "
+    ALTER TABLE block_rules ADD COLUMN more_slots TEXT NOT NULL DEFAULT '';
+    DROP TRIGGER IF EXISTS rules_changed;
+    CREATE TRIGGER rules_changed
+    AFTER UPDATE OF mode, start_min, end_min, more_slots, days, quota_min, enabled, unlock_wait_min ON block_rules
+    WHEN NEW.updated = OLD.updated
+    BEGIN
+        UPDATE block_rules SET updated = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
+        WHERE id = NEW.id;
+    END;";
+
 /// Activities (see activities.rs): the four built in, work out of the daily goal.
 const SCHEMA_V8: &str = "
     CREATE TABLE IF NOT EXISTS categories (
@@ -309,6 +357,9 @@ fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     }
     if version < 11 {
         tx.execute_batch(SCHEMA_V11)?;
+    }
+    if version < 12 {
+        tx.execute_batch(SCHEMA_V12)?;
     }
     if version < SCHEMA_VERSION {
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -441,7 +492,7 @@ pub fn ensure_site(conn: &Connection, domain: &str, category: &'static str) -> r
 
 const RULE_COLUMNS: &str =
     "id, app_id, mode, start_min, end_min, days, quota_min, enabled, snooze_until, snooze_from, unlock_wait_min, disable_at, \
-     wait_lower_to, wait_lower_at";
+     wait_lower_to, wait_lower_at, more_slots";
 
 fn rule_from_row(row: &rusqlite::Row) -> rusqlite::Result<Rule> {
     Ok(Rule {
@@ -450,6 +501,7 @@ fn rule_from_row(row: &rusqlite::Row) -> rusqlite::Result<Rule> {
         mode: row.get(2)?,
         start_min: row.get(3)?,
         end_min: row.get(4)?,
+        more_slots: slots_from_text(&row.get::<_, String>(14)?),
         days: row.get(5)?,
         quota_min: row.get(6)?,
         enabled: row.get(7)?,
@@ -481,11 +533,11 @@ pub fn rule_for_site(conn: &Connection, domain: &str) -> rusqlite::Result<Option
 /// Creates the rule of an app or website, or replaces its settings. Returns its id.
 pub fn save_rule(conn: &Connection, rule: &Rule) -> rusqlite::Result<i64> {
     conn.execute(
-        "INSERT INTO block_rules (app_id, mode, start_min, end_min, days, quota_min, enabled, unlock_wait_min)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+        "INSERT INTO block_rules (app_id, mode, start_min, end_min, days, quota_min, enabled, unlock_wait_min, more_slots)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
          ON CONFLICT(app_id) DO UPDATE SET
              mode = excluded.mode, start_min = excluded.start_min, end_min = excluded.end_min,
-             days = excluded.days, quota_min = excluded.quota_min, enabled = excluded.enabled,
+             more_slots = excluded.more_slots, days = excluded.days, quota_min = excluded.quota_min, enabled = excluded.enabled,
              unlock_wait_min = excluded.unlock_wait_min,
              snooze_until = 0, snooze_from = 0, disable_at = 0, wait_lower_at = 0",
         params![
@@ -496,7 +548,8 @@ pub fn save_rule(conn: &Connection, rule: &Rule) -> rusqlite::Result<i64> {
             rule.days,
             rule.quota_min,
             rule.enabled,
-            rule.unlock_wait_min
+            rule.unlock_wait_min,
+            slots_to_text(&rule.more_slots)
         ],
     )?;
     conn.query_row(
@@ -784,6 +837,7 @@ mod tests {
             mode: "always".into(),
             start_min: 0,
             end_min: 0,
+            more_slots: Vec::new(),
             days: 127,
             quota_min: 0,
             enabled: true,
@@ -837,6 +891,7 @@ mod tests {
             mode: "always".into(),
             start_min: 0,
             end_min: 0,
+            more_slots: Vec::new(),
             days: 127,
             quota_min: 0,
             enabled: true,

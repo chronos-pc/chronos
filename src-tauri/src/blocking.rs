@@ -23,6 +23,8 @@ use std::collections::{HashMap, HashSet};
 
 pub const ALWAYS: &str = "always";
 pub const SCHEDULE: &str = "schedule";
+/// Time slots a schedule can have.
+pub const MAX_SLOTS: usize = 6;
 pub const QUOTA: &str = "quota";
 pub const REMIND: &str = "remind";
 /// A pause reminder comes every 5 minutes to 4 hours of use in a row.
@@ -80,27 +82,8 @@ pub fn evaluate(rule: &db::Rule, now: &Now) -> Option<(String, Option<i64>)> {
     let today = now.time.date_naive();
     match rule.mode.as_str() {
         ALWAYS => Some((tr("En pause toute la journée", "Paused all day").to_string(), None)),
-        SCHEDULE => {
-            let minute = i64::from(now.time.hour() * 60 + now.time.minute());
-            let (start, end) = (rule.start_min, rule.end_min);
-            let until = if start < end {
-                (on_day(rule.days, today) && start <= minute && minute < end)
-                    .then(|| local_ts(today, end))
-            } else if start > end {
-                // Spans midnight: the evening part counts for today, the morning part for yesterday.
-                if minute >= start && on_day(rule.days, today) {
-                    Some(local_ts(today + Days::new(1), end))
-                } else if minute < end && on_day(rule.days, today - Days::new(1)) {
-                    Some(local_ts(today, end))
-                } else {
-                    None
-                }
-            } else {
-                // Same start and end: the whole day.
-                on_day(rule.days, today).then(|| local_ts(today + Days::new(1), 0))
-            };
-            until.map(|until| (format!("{} {}", tr("En pause jusqu'à", "Paused until"), clock(until)), Some(until)))
-        }
+        SCHEDULE => schedule_until(rule, now.time)
+            .map(|until| (format!("{} {}", tr("En pause jusqu'à", "Paused until"), clock(until)), Some(until))),
         QUOTA => {
             let used = now.used_today.get(&rule.app_id).copied().unwrap_or(0);
             (on_day(rule.days, today) && used >= rule.quota_min * 60).then(|| {
@@ -115,6 +98,47 @@ pub fn evaluate(rule: &db::Rule, now: &Now) -> Option<(String, Option<i64>)> {
             })
         }
         _ => None,
+    }
+}
+
+/// When the pause of a schedule ends, if one of its slots covers `time`. Slots that follow
+/// one another make a single pause.
+fn schedule_until(rule: &db::Rule, time: DateTime<Local>) -> Option<i64> {
+    let mut until = slots_until(rule, time)?;
+    for _ in 0..rule.more_slots.len() {
+        let Some(at) = Local.timestamp_opt(until, 0).earliest() else { break };
+        match slots_until(rule, at) {
+            Some(next) if next > until => until = next,
+            _ => break,
+        }
+    }
+    Some(until)
+}
+
+/// The latest end among the slots covering `time`.
+fn slots_until(rule: &db::Rule, time: DateTime<Local>) -> Option<i64> {
+    rule.slots().filter_map(|slot| slot_until(slot, rule.days, time)).max()
+}
+
+/// When one slot's pause ends, if it covers `time`.
+fn slot_until(slot: db::Slot, days: i64, time: DateTime<Local>) -> Option<i64> {
+    let today = time.date_naive();
+    let minute = i64::from(time.hour() * 60 + time.minute());
+    let (start, end) = (slot.start_min, slot.end_min);
+    if start < end {
+        (on_day(days, today) && start <= minute && minute < end).then(|| local_ts(today, end))
+    } else if start > end {
+        // Spans midnight: the evening part counts for today, the morning part for yesterday.
+        if minute >= start && on_day(days, today) {
+            Some(local_ts(today + Days::new(1), end))
+        } else if minute < end && on_day(days, today - Days::new(1)) {
+            Some(local_ts(today, end))
+        } else {
+            None
+        }
+    } else {
+        // Same start and end: the whole day.
+        on_day(days, today).then(|| local_ts(today + Days::new(1), 0))
     }
 }
 
@@ -311,6 +335,7 @@ pub struct RuleView {
     pub mode: String,
     pub start_min: i64,
     pub end_min: i64,
+    pub more_slots: Vec<db::Slot>,
     pub days: i64,
     pub quota_min: i64,
     pub enabled: bool,
@@ -390,6 +415,7 @@ pub fn overview(conn: &Connection) -> rusqlite::Result<Overview> {
                 mode: rule.mode,
                 start_min: rule.start_min,
                 end_min: rule.end_min,
+                more_slots: rule.more_slots,
                 days: rule.days,
                 quota_min: rule.quota_min,
             })
@@ -510,6 +536,9 @@ pub struct RuleInput {
     pub start_min: i64,
     #[serde(default)]
     pub end_min: i64,
+    /// More slots of a schedule (`MAX_SLOTS` in all).
+    #[serde(default)]
+    pub more_slots: Vec<db::Slot>,
     pub days: i64,
     #[serde(default)]
     pub quota_min: i64,
@@ -527,8 +556,16 @@ pub fn save(conn: &Connection, input: RuleInput, installed: &[InstalledApp]) -> 
         return Err("Choisis au moins un jour".into());
     }
     let in_day = 0..MINUTES_PER_DAY;
-    if input.mode == SCHEDULE && !(in_day.contains(&input.start_min) && in_day.contains(&input.end_min)) {
+    let more_slots = if input.mode == SCHEDULE { input.more_slots.clone() } else { Vec::new() };
+    if input.mode == SCHEDULE
+        && !std::iter::once(db::Slot { start_min: input.start_min, end_min: input.end_min })
+            .chain(more_slots.iter().copied())
+            .all(|slot| in_day.contains(&slot.start_min) && in_day.contains(&slot.end_min))
+    {
         return Err("Horaires invalides".into());
+    }
+    if more_slots.len() + 1 > MAX_SLOTS {
+        return Err(format!("{MAX_SLOTS} créneaux au plus"));
     }
     if input.mode == QUOTA && !(1..=MINUTES_PER_DAY).contains(&input.quota_min) {
         return Err("Choisis un quota entre 1 minute et 24 heures".into());
@@ -590,6 +627,7 @@ pub fn save(conn: &Connection, input: RuleInput, installed: &[InstalledApp]) -> 
             let same = old.mode == input.mode
                 && old.start_min == input.start_min
                 && old.end_min == input.end_min
+                && old.more_slots == more_slots
                 && old.days == input.days
                 && old.quota_min == input.quota_min;
             if !same {
@@ -620,6 +658,7 @@ pub fn save(conn: &Connection, input: RuleInput, installed: &[InstalledApp]) -> 
         mode: input.mode,
         start_min: input.start_min,
         end_min: input.end_min,
+        more_slots,
         days: input.days,
         quota_min: input.quota_min,
         enabled: true,
@@ -679,6 +718,7 @@ mod tests {
             mode: mode.into(),
             start_min: 9 * 60,
             end_min: 18 * 60,
+            more_slots: Vec::new(),
             days: 127,
             quota_min: 30,
             enabled: true,
@@ -713,6 +753,29 @@ mod tests {
         let mut weekend = rule(SCHEDULE);
         weekend.days = 32 | 64; // Saturday and Sunday
         assert!(evaluate(&weekend, &now_at(10, 0)).is_none());
+    }
+
+    #[test]
+    fn schedules_can_have_several_slots() {
+        let mut r = rule(SCHEDULE);
+        r.start_min = 9 * 60;
+        r.end_min = 12 * 60;
+        r.more_slots = vec![
+            db::Slot { start_min: 14 * 60, end_min: 18 * 60 },
+            db::Slot { start_min: 18 * 60, end_min: 19 * 60 },
+        ];
+        assert_eq!(evaluate(&r, &now_at(10, 0)).unwrap().1, Some(at(12, 0).timestamp()));
+        assert!(evaluate(&r, &now_at(13, 0)).is_none());
+        // Slots that follow one another make one pause.
+        assert_eq!(evaluate(&r, &now_at(15, 0)).unwrap().0, "En pause jusqu'à 19 h");
+        assert!(evaluate(&r, &now_at(19, 0)).is_none());
+        // Stored as text, read back the same.
+        assert_eq!(db::slots_from_text(&db::slots_to_text(&r.more_slots)), r.more_slots);
+        assert_eq!(
+            db::slots_from_text("840-1080,oops,9999-1,600-660"),
+            vec![db::Slot { start_min: 840, end_min: 1080 }, db::Slot { start_min: 600, end_min: 660 }]
+        );
+        assert!(db::slots_from_text("").is_empty());
     }
 
     #[test]
@@ -764,6 +827,7 @@ mod tests {
             mode: ALWAYS.into(),
             start_min: 0,
             end_min: 0,
+            more_slots: Vec::new(),
             days: 127,
             quota_min: 0,
             unlock_wait_min: 5,
@@ -894,6 +958,7 @@ mod tests {
             mode: ALWAYS.into(),
             start_min: 0,
             end_min: 0,
+            more_slots: Vec::new(),
             days: 127,
             quota_min: 0,
             unlock_wait_min: 0,

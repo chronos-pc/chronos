@@ -1,7 +1,7 @@
 import { dateLocale, locale, t } from './i18n.svelte';
 import { clock } from './clock.svelte';
 import { levelOf } from './levels';
-import type { BlockRule, Delta, Period } from './types';
+import type { BlockRule, Delta, Period, Slot } from './types';
 
 /** 252 → "4 h 12" ("4h 12" in English), 48 → "48 min", 120 → "2 h", 0.4 → "< 1 min". */
 export function formatMinutes(value: number): string {
@@ -105,16 +105,22 @@ export function formatDays(days: number): string {
 
 /** What a rule does, in a few words. */
 export function describeRule(
-  rule: Pick<BlockRule, 'mode' | 'startMin' | 'endMin' | 'days' | 'quotaMin'> & { unlockWaitMin?: number },
+  rule: Pick<BlockRule, 'mode' | 'startMin' | 'endMin' | 'days' | 'quotaMin'> & {
+    unlockWaitMin?: number;
+    moreSlots?: Slot[];
+  },
 ): string {
   const when = (() => {
     switch (rule.mode) {
       case 'always':
         return t('Toute la journée');
-      case 'schedule':
-        return rule.startMin === rule.endMin
-          ? `${t('Toute la journée')} · ${formatDays(rule.days)}`
-          : `${formatTimeOfDay(rule.startMin)} → ${formatTimeOfDay(rule.endMin)} · ${formatDays(rule.days)}`;
+      case 'schedule': {
+        const slots = [{ startMin: rule.startMin, endMin: rule.endMin }, ...(rule.moreSlots ?? [])];
+        const hours = slots.some((slot) => slot.startMin === slot.endMin)
+          ? t('Toute la journée')
+          : slots.map((slot) => `${formatTimeOfDay(slot.startMin)} → ${formatTimeOfDay(slot.endMin)}`).join(', ');
+        return `${hours} · ${formatDays(rule.days)}`;
+      }
       case 'quota':
         return `${t('{time} par jour', { time: formatMinutes(rule.quotaMin) })} · ${formatDays(rule.days)}`;
       case 'remind':

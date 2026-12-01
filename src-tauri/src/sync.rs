@@ -76,7 +76,7 @@ pub fn export(conn: &Connection) -> rusqlite::Result<Vec<Record>> {
 
     let mut rules = conn.prepare(
         "SELECT a.path, a.name, a.kind, a.category, a.exe, r.mode, r.start_min, r.end_min, r.days,
-                r.quota_min, r.enabled, r.updated, r.unlock_wait_min
+                r.quota_min, r.enabled, r.updated, r.unlock_wait_min, r.more_slots
          FROM block_rules r JOIN apps a ON a.id = r.app_id",
     )?;
     for row in rules.query_map([], |row| {
@@ -95,6 +95,7 @@ pub fn export(conn: &Connection) -> rusqlite::Result<Vec<Record>> {
                 "quotaMin": row.get::<_, i64>(9)?,
                 "enabled": row.get::<_, bool>(10)?,
                 "unlockWait": row.get::<_, i64>(12)?,
+                "moreSlots": row.get::<_, String>(13)?,
             }),
             updated: row.get(11)?,
             deleted: false,
@@ -294,10 +295,12 @@ fn apply_rule(conn: &Connection, record: &Record) -> rusqlite::Result<Merge> {
         }
     };
     conn.execute(
-        "INSERT INTO block_rules (app_id, mode, start_min, end_min, days, quota_min, enabled, updated, unlock_wait_min)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+        "INSERT INTO block_rules (app_id, mode, start_min, end_min, days, quota_min, enabled, updated, unlock_wait_min,
+                                  more_slots)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
          ON CONFLICT(app_id) DO UPDATE SET
              mode = excluded.mode, start_min = excluded.start_min, end_min = excluded.end_min,
+             more_slots = excluded.more_slots,
              days = excluded.days, quota_min = excluded.quota_min, enabled = excluded.enabled,
              updated = excluded.updated, unlock_wait_min = excluded.unlock_wait_min",
         params![
@@ -309,7 +312,8 @@ fn apply_rule(conn: &Connection, record: &Record) -> rusqlite::Result<Merge> {
             number("quotaMin"),
             value["enabled"].as_bool().unwrap_or(true),
             record.updated,
-            number("unlockWait")
+            number("unlockWait"),
+            db::slots_to_text(&db::slots_from_text(&text("moreSlots")))
         ],
     )?;
     conn.execute("DELETE FROM sync_deleted WHERE kind = 'rule' AND key = ?1", [&record.key])?;
@@ -489,6 +493,7 @@ mod tests {
                 mode: "quota".into(),
                 start_min: 0,
                 end_min: 0,
+                more_slots: Vec::new(),
                 days: 127,
                 quota_min: 30,
                 enabled: true,

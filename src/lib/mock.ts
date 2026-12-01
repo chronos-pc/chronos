@@ -13,6 +13,7 @@ import type {
   Dashboard,
   Period,
   RuleInput,
+  Slot,
   Task,
   Timeline,
   TimeUnit,
@@ -64,6 +65,7 @@ const CANDIDATES: BlockCandidate[] = [
 let nextAppId = 300;
 
 type StoredRule = Pick<BlockRule, 'id' | 'appId' | 'mode' | 'startMin' | 'endMin' | 'days' | 'quotaMin' | 'enabled' | 'unlockWaitMin'> & {
+  moreSlots?: Slot[];
   snoozeUntil: number;
   snoozeFrom: number;
   disableAt: number;
@@ -73,7 +75,7 @@ type StoredRule = Pick<BlockRule, 'id' | 'appId' | 'mode' | 'startMin' | 'endMin
 
 let rules: StoredRule[] = [
   { id: 1, appId: 104, mode: 'always', startMin: 0, endMin: 0, days: 127, quotaMin: 0, enabled: true, snoozeUntil: 0, snoozeFrom: 0, unlockWaitMin: 1, disableAt: 0, waitLowerTo: 0, waitLowerAt: 0 },
-  { id: 2, appId: 102, mode: 'schedule', startMin: 9 * 60, endMin: 18 * 60, days: 31, quotaMin: 0, enabled: true, snoozeUntil: 0, snoozeFrom: 0, unlockWaitMin: 0, disableAt: 0, waitLowerTo: 0, waitLowerAt: 0 },
+  { id: 2, appId: 102, mode: 'schedule', startMin: 9 * 60, endMin: 12 * 60, moreSlots: [{ startMin: 14 * 60, endMin: 18 * 60 }], days: 31, quotaMin: 0, enabled: true, snoozeUntil: 0, snoozeFrom: 0, unlockWaitMin: 0, disableAt: 0, waitLowerTo: 0, waitLowerAt: 0 },
   { id: 3, appId: 103, mode: 'quota', startMin: 0, endMin: 0, days: 127, quotaMin: 30, enabled: true, snoozeUntil: 0, snoozeFrom: 0, unlockWaitMin: 0, disableAt: 0, waitLowerTo: 0, waitLowerAt: 0 },
   { id: 4, appId: 105, mode: 'schedule', startMin: 21 * 60, endMin: 7 * 60, days: 127, quotaMin: 0, enabled: false, snoozeUntil: 0, snoozeFrom: 0, unlockWaitMin: 0, disableAt: 0, waitLowerTo: 0, waitLowerAt: 0 },
 ];
@@ -114,14 +116,14 @@ function view(rule: StoredRule): BlockRule {
   else if (on && rule.mode === 'quota' && (USED_TODAY[rule.appId] ?? 0) >= rule.quotaMin)
     reason = `Quota de ${rule.quotaMin} min atteint pour aujourd'hui`;
   else if (on && rule.mode === 'schedule' && rule.days & todayBit) {
-    const inside =
-      rule.startMin < rule.endMin
-        ? minute >= rule.startMin && minute < rule.endMin
-        : minute >= rule.startMin || minute < rule.endMin;
-    if (inside) reason = `En pause jusqu'à ${clockOf(rule.endMin)}`;
+    const slot = [{ startMin: rule.startMin, endMin: rule.endMin }, ...(rule.moreSlots ?? [])].find((s) =>
+      s.startMin < s.endMin ? minute >= s.startMin && minute < s.endMin : minute >= s.startMin || minute < s.endMin,
+    );
+    if (slot) reason = `En pause jusqu'à ${clockOf(slot.endMin)}`;
   }
   return {
     ...rule,
+    moreSlots: rule.moreSlots ?? [],
     name: target.name,
     kind: target.kind,
     category: target.category,
@@ -183,6 +185,7 @@ export const preview = {
       mode: input.mode,
       startMin: input.startMin,
       endMin: input.endMin,
+      moreSlots: input.moreSlots ?? [],
       days: input.days,
       quotaMin: input.quotaMin,
       unlockWaitMin: input.unlockWaitMin ?? 0,
@@ -196,6 +199,7 @@ export const preview = {
           existing.mode === fields.mode &&
           existing.startMin === fields.startMin &&
           existing.endMin === fields.endMin &&
+          JSON.stringify(existing.moreSlots ?? []) === JSON.stringify(fields.moreSlots) &&
           existing.days === fields.days &&
           existing.quotaMin === fields.quotaMin;
         if (!same) throw LOCKED_EDIT;

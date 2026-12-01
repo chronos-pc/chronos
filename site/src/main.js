@@ -9,9 +9,13 @@ import { ICONS } from '../../src/lib/icons.ts';
 import { CALLOUTS, DAY, HOURS } from './data.js';
 import { playScramble, prepareScramble, showScramble } from './text.js';
 
-/** Where the buttons lead. Empty until the GitHub page exists: they say it is coming. */
+/**
+ * Where the buttons lead (empty: the button says the download is coming). Every GitHub
+ * release carries a copy of the installer under this fixed name, so the link always gives
+ * the latest version.
+ */
 const DOWNLOADS = {
-  windows: '',
+  windows: 'https://github.com/chronos-pc/chronos/releases/latest/download/Chronos_x64-setup.exe',
 };
 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;

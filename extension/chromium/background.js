@@ -9,8 +9,12 @@
  */
 'use strict';
 
-/** Firefox names the extension API `browser`, Chrome and Edge `chrome`: same calls. */
-const ext = globalThis.browser ?? globalThis.chrome;
+/**
+ * Firefox names the extension API `browser`, Chromium browsers `chrome`: same calls.
+ * Opera also has a `browser` object of its own, so Firefox is told by an API only it has.
+ */
+const isFirefox = typeof globalThis.browser?.runtime?.getBrowserInfo === 'function';
+const ext = isFirefox ? globalThis.browser : globalThis.chrome;
 
 /** Native app name, registered by the desktop app (src-tauri/src/bridge.rs). */
 const HOST = 'com.tempsecran.bridge';
@@ -138,8 +142,8 @@ function onTabUpdated(_tabId, changeInfo, tab) {
   if (changeInfo.url) guard(tab);
   if (tab.active && tab.windowId === state.focusedWindow) report();
 }
-// Only Firefox can filter the updates it sends; Chrome refuses the extra argument.
-if (globalThis.browser) {
+// Only Firefox can filter the updates it sends; Chromium refuses the extra argument.
+if (isFirefox) {
   ext.tabs.onUpdated.addListener(onTabUpdated, { properties: ['url', 'audible', 'mutedInfo'] });
 } else {
   ext.tabs.onUpdated.addListener(onTabUpdated);

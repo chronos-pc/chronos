@@ -1,6 +1,6 @@
 [package]
 name = "chronos"
-version = "0.8.4"
+version = "0.8.7"
 description = "Chronos : suivi du temps d'écran, blocage d'applications et de sites, tâches"
 authors = ["Les contributeurs de Chronos"]
 license = "MIT"

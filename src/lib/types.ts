@@ -60,6 +60,12 @@ export interface TrackerStatus {
 /** `remind` never pauses: a reminder comes every `quotaMin` minutes in a row on the target. */
 export type BlockMode = 'always' | 'schedule' | 'quota' | 'remind';
 
+/** A time slot of a schedule, in minutes after midnight (end before start spans midnight). */
+export interface Slot {
+  startMin: number;
+  endMin: number;
+}
+
 /** A block rule, as `get_blocking` returns it (see src-tauri/src/blocking.rs). */
 export interface BlockRule {
   id: number;
@@ -72,6 +78,8 @@ export interface BlockRule {
   /** Schedule, in minutes after midnight; end before start spans midnight. */
   startMin: number;
   endMin: number;
+  /** More slots of the same schedule. */
+  moreSlots: Slot[];
   /** Monday = 1, Tuesday = 2, … Sunday = 64. */
   days: number;
   quotaMin: number;
@@ -128,6 +136,8 @@ export interface RuleInput {
   mode: BlockMode;
   startMin: number;
   endMin: number;
+  /** More slots of a schedule (6 in all at most). */
+  moreSlots?: Slot[];
   days: number;
   quotaMin: number;
   /** Minutes to wait before lifting it: 0, 1, 5 or 10. */

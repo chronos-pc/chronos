@@ -1,7 +1,11 @@
 'use strict';
 
-/** Firefox names the extension API `browser`, Chrome and Edge `chrome`: same calls. */
-const ext = globalThis.browser ?? globalThis.chrome;
+/**
+ * Firefox names the extension API `browser`, Chromium browsers `chrome`: same calls.
+ * Opera also has a `browser` object of its own, so Firefox is told by an API only it has.
+ */
+const isFirefox = typeof globalThis.browser?.runtime?.getBrowserInfo === 'function';
+const ext = isFirefox ? globalThis.browser : globalThis.chrome;
 /** The browser's language: French or English (_locales). */
 const message = (key, ...values) => ext.i18n.getMessage(key, values.map(String)) || key;
 for (const element of document.querySelectorAll('[data-i18n]')) element.textContent = message(element.dataset.i18n);

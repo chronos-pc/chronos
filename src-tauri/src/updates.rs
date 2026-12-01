@@ -20,7 +20,7 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 /// The release page's `latest.json`. None until the project has its public page.
-pub const ENDPOINT: Option<&str> = None;
+pub const ENDPOINT: Option<&str> = Some("https://github.com/chronos-pc/chronos/releases/latest/download/latest.json");
 /// Setting: "off" when the user installs updates by hand.
 const AUTO_KEY: &str = "auto_update";
 const FIRST_CHECK: Duration = Duration::from_secs(60);

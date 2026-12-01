@@ -49,14 +49,16 @@ pages dans un autre style.
 - Les icônes des pics du graphique : `../src/lib/icons.ts`.
 - Le numéro de version : `../package.json`.
 
-## À régler avant la mise en ligne
+## En ligne
 
-- **Liens de téléchargement** : `DOWNLOADS` en haut de `src/main.js`. Vide pour l'instant : le
-  bouton affiche « Le téléchargement arrive bientôt ». Y mettre l'adresse de l'installateur
-  sur GitHub (par exemple `https://github.com/<compte>/<dépôt>/releases/latest`).
-- **Taille de l'installateur** dans `index.html` (« 4,4 Mo »), à revoir à chaque version.
-- **Publication** : le site n'utilise que des chemins relatifs, il marche dans n'importe quel
-  dossier (GitHub Pages le sert sous `/<dépôt>/`). Publier le contenu de `dist/`.
+- **Adresse** : https://chronos-pc.github.io/chronos/ (et https://chronos-pc.github.io, qui y
+  renvoie). `.github/workflows/site.yml` reconstruit et republie le site à chaque envoi sur
+  `main` qui le touche.
+- **Téléchargement** : `DOWNLOADS` en haut de `src/main.js` pointe vers
+  `releases/latest/download/Chronos_x64-setup.exe`. Chaque version publiée sur GitHub doit donc
+  contenir, en plus de `Chronos_<version>_x64-setup.exe` et `latest.json`, une copie de
+  l'installateur nommée `Chronos_x64-setup.exe` (voir `../docs/publier-une-version.md`).
+- **Taille de l'installateur** dans `index.html` (« 4,4 Mo »), à revoir si elle change beaucoup.
 
 ## Organisation
 

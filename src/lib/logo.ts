@@ -24,8 +24,8 @@ export const LOTUS = [
 export const LOTUS_TOP = 299;
 export const LOTUS_BOTTOM = 741;
 
-// The former logo, a ring and a check mark. The app no longer draws it; the website
-// mockup (site/src/logo2d.js) still does.
+// The former logo, a ring and a check mark. Nothing draws it any more; it stays here in
+// case the owner goes back to it.
 
 export const RING = { cx: 512, cy: 528, r: 292, stroke: 50 };
 /** The ring starts here (degrees, clockwise from 12 o'clock) and runs this far. */
